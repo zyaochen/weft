@@ -96,7 +96,9 @@ export async function parseImportFile(file: File): Promise<
     // Not one JSON document — maybe a runner session (JSONL, one event per
     // line). Runner sessions import read-only through the same modal.
     const { anyRunnerSessionConversation } = await import('./adapters');
-    const session = await anyRunnerSessionConversation(text);
+    const { cursorOriginOf } = await import('./adapters/cursor-origin');
+    // a transcript that carries no id of its own answers to its file name
+    const session = await anyRunnerSessionConversation(text, cursorOriginOf(file.name));
     if (session) return { kind: 'chat', conversations: [session] };
     toast('error', t('toast.importFailedJson'));
     return { kind: 'error' };

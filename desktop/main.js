@@ -140,6 +140,8 @@ const BUILTIN_ROOTS = process.env.TD_SESSION_ROOTS
     'dsh-sessions': path.join(process.env.DSH_HOME || path.join(os.homedir(), '.dsh'), 'sessions'),
     // Pi: one JSONL per session under ~/.pi/agent/sessions/<encoded cwd>/
     'pi-sessions': path.join(os.homedir(), '.pi', 'agent', 'sessions'),
+    // Cursor: one folder per agent transcript under ~/.cursor/projects/<encoded workspace>/agent-transcripts/
+    'cursor-projects': path.join(os.homedir(), '.cursor', 'projects'),
   };
 // Custom roots join the whitelist ONLY through the native directory picker
 // (sessions:add-root) — the page can never name a path in a string. They

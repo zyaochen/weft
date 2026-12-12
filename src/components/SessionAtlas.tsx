@@ -40,13 +40,13 @@ function SourcesDialog({ roots, counts, onChanged, onClose }: {
 }) {
   const t = useT();
   const off = disabledRoots();
-  const builtinLabel: Record<string, string> = { 'claude-projects': 'Claude Code', 'codex-sessions': 'Codex', 'dsh-sessions': 'DeepSeek Harness', 'pi-sessions': 'Pi' };
+  const builtinLabel: Record<string, string> = { 'claude-projects': 'Claude Code', 'codex-sessions': 'Codex', 'dsh-sessions': 'DeepSeek Harness', 'pi-sessions': 'Pi', 'cursor-projects': 'Cursor' };
   // one-command handoff: install /weft ($weft) into the
   // agent's own commands directory, content-compare driving the state
   const [cmds, setCmds] = useState<Record<string, { state: string; dest: string; invoke: string }> | null>(null);
   const refreshCmds = () => { void window.desktopSessions?.commandsStatus?.().then(setCmds).catch(() => {}); };
   useEffect(refreshCmds, []);
-  const runnerLabel: Record<string, string> = { 'claude-code': 'Claude Code', codex: 'Codex', dsh: 'DeepSeek Harness', pi: 'Pi' };
+  const runnerLabel: Record<string, string> = { 'claude-code': 'Claude Code', codex: 'Codex', dsh: 'DeepSeek Harness', pi: 'Pi', cursor: 'Cursor' };
   const row = (root: SessionRoot) => (
     <div key={root.key} className="flex items-center gap-3 px-4 py-2.5 border-b border-line last:border-b-0" data-atlas-source={root.key}>
       <input
@@ -278,9 +278,8 @@ export default function SessionAtlas({ onClose, onSwitched, focusSessionId, init
     try {
       // streamed end to end: a session bigger than one V8 string can hold
       // (600MB+ rollouts exist) must never be read whole
-      const { streamRunnerConversation } = await import('../lib/adapters');
-      const { importOrAppendConversation, shellSessionReader } = await import('../lib/atlas/canonical');
-      const conv = await withSubagents(await streamRunnerConversation(shellSessionReader(card.rootKey, card.rel)), card.rootKey, card.rel, cards);
+      const { importOrAppendConversation, shellSessionConversation } = await import('../lib/atlas/canonical');
+      const conv = await withSubagents(await shellSessionConversation(card.rootKey, card.rel), card.rootKey, card.rel, cards);
       const result = await importOrAppendConversation(conv);
       if (!result) throw new Error(ti('handoff.notASession'));
       if (result.kind === 'appended') toast('success', fmt(ti('atlas.appended'), { n: result.turns }), 9000);
@@ -300,11 +299,10 @@ export default function SessionAtlas({ onClose, onSwitched, focusSessionId, init
     if (busyRel || picked.size < 2) return;
     setBusyRel('__merge__');
     try {
-      const { streamRunnerConversation } = await import('../lib/adapters');
-      const { mergeSessionsIntoProject, shellSessionReader } = await import('../lib/atlas/canonical');
+      const { mergeSessionsIntoProject, shellSessionConversation } = await import('../lib/atlas/canonical');
       const convs = [];
       for (const card of picked.values()) {
-        convs.push(await withSubagents(await streamRunnerConversation(shellSessionReader(card.rootKey, card.rel)), card.rootKey, card.rel, cards));
+        convs.push(await withSubagents(await shellSessionConversation(card.rootKey, card.rel), card.rootKey, card.rel, cards));
         seen(card);
       }
       const result = await mergeSessionsIntoProject(convs, projectId);
@@ -337,9 +335,8 @@ export default function SessionAtlas({ onClose, onSwitched, focusSessionId, init
     if (!ok) return;
     setBusyRel(card.rel);
     try {
-      const { streamRunnerConversation } = await import('../lib/adapters');
-      const { importOrAppendConversation, shellSessionReader } = await import('../lib/atlas/canonical');
-      const conv = await withSubagents(await streamRunnerConversation(shellSessionReader(card.rootKey, card.rel)), card.rootKey, card.rel, cards);
+      const { importOrAppendConversation, shellSessionConversation } = await import('../lib/atlas/canonical');
+      const conv = await withSubagents(await shellSessionConversation(card.rootKey, card.rel), card.rootKey, card.rel, cards);
       if (!conv) throw new Error(ti('handoff.notASession'));
       const { deleteProject } = await import('../store/projects');
       await deleteProject(twin.id);
@@ -753,14 +750,17 @@ export default function SessionAtlas({ onClose, onSwitched, focusSessionId, init
                                 <AppWindow size={16} strokeWidth={1.75} />
                               </button>
                             )}
-                            <button
-                              title={t('atlas.openTerminal')}
-                              className="text-ink-faint hover:text-accent p-1.5 rounded transition-colors"
-                              onClick={(e) => { e.stopPropagation(); void openInCli(card, 'terminal'); }}
-                              data-atlas-open-cli
-                            >
-                              <SquareTerminal size={16} strokeWidth={1.75} />
-                            </button>
+                            {/* a transcript with no resume-by-id command has no door to walk to */}
+                            {card.runner !== 'cursor' && (
+                              <button
+                                title={t('atlas.openTerminal')}
+                                className="text-ink-faint hover:text-accent p-1.5 rounded transition-colors"
+                                onClick={(e) => { e.stopPropagation(); void openInCli(card, 'terminal'); }}
+                                data-atlas-open-cli
+                              >
+                                <SquareTerminal size={16} strokeWidth={1.75} />
+                              </button>
+                            )}
                           </div>
                         )}
                     </div>
@@ -819,9 +819,8 @@ export default function SessionAtlas({ onClose, onSwitched, focusSessionId, init
                     void (async () => {
                       setBusyRel(card.rel);
                       try {
-                        const { streamRunnerConversation } = await import('../lib/adapters');
-                        const { mountConversationToProject, shellSessionReader } = await import('../lib/atlas/canonical');
-                        const conv = await withSubagents(await streamRunnerConversation(shellSessionReader(card.rootKey, card.rel)), card.rootKey, card.rel, cards);
+                        const { mountConversationToProject, shellSessionConversation } = await import('../lib/atlas/canonical');
+                        const conv = await withSubagents(await shellSessionConversation(card.rootKey, card.rel), card.rootKey, card.rel, cards);
                         const result = await mountConversationToProject(conv, p.id);
                         if (!result) throw new Error(ti('handoff.notASession'));
                         toast('success', fmt(ti('atlas.mountedChapter'), { n: result.kind === 'mounted' || result.kind === 'appended' ? result.turns : 0 }), 9000);
