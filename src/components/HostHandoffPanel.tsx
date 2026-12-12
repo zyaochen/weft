@@ -10,6 +10,7 @@ import { canonicalStringify } from '../lib/context-bundle';
 import { confirmIfSensitive } from '../lib/sensitive-scan';
 import { downloadFile, exportActiveProjectJson, parseImportFile } from '../lib/export';
 import { isViewerMode } from '../lib/viewer';
+import { useT, t as ti, fmt } from '../i18n';
 import { CANVAS_FILE_SUFFIX } from '../lib/legacy-names';
 import { applyHostResult, createHandoff, getHandoffStatus, type HostHandoff, type HostResult } from '../lib/host-handoff';
 import type { ThoughtNode } from '../types';
@@ -45,7 +46,13 @@ function filename(name: string): string {
   return name.replace(/[\\/:*?"<>|]/g, '_').trim() || 'canvas';
 }
 
+/** Dictionary copy marks inline code with backticks. */
+function withCode(text: string) {
+  return text.split('`').map((part, i) => (i % 2 ? <code key={i}>{part}</code> : part));
+}
+
 export default function HostHandoffPanel() {
+  const t = useT();
   const nodes = useStore((s) => s.nodes);
   const edges = useStore((s) => s.edges);
   const events = useStore((s) => s.events);
@@ -73,7 +80,8 @@ export default function HostHandoffPanel() {
     workspacePreviewRef.current = value;
     updateWorkspacePreview(value);
   }
-  const [workspaceStatus, setWorkspaceStatus] = useState('显式导入/导出，不会实时同步。');
+  // null until something happens: the idle hint then follows the language
+  const [workspaceStatus, setWorkspaceStatus] = useState<string | null>(null);
   const [workspaceBackupKey, setWorkspaceBackupKey] = useState('');
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -106,7 +114,7 @@ export default function HostHandoffPanel() {
       fileRevision.current++; setStaleConsent(null); setPreview(null); setStatus(null); setError(null);
       if (workspacePreviewRef.current) {
         setWorkspacePreview(null);
-        setWorkspaceStatus('图或项目已改变，工作副本预览已失效；请重新导入。');
+        setWorkspaceStatus(ti('hostPanel.wsInvalidated'));
       }
     };
     const offGraph = useStore.subscribe((next, previous) => {
@@ -155,14 +163,14 @@ export default function HostHandoffPanel() {
 
   function assertCurrent(source: Source, revision: number) {
     if (!sourceIsCurrent(source) || revision !== fileRevision.current) {
-      throw new Error('图或文件已改变，本次操作已取消。请按当前图重新操作。');
+      throw new Error(ti('hostPanel.errStale'));
     }
   }
 
   async function workspaceAction(label: string, action: () => Promise<void>) {
     await run(label, async () => {
       try {
-        if (isViewerMode) throw new Error('只读查看模式不能导入、导出或应用工作副本。');
+        if (isViewerMode) throw new Error(ti('hostPanel.errViewerWorkspace'));
         await action();
       } catch (error) {
         setWorkspacePreview(null);
@@ -174,22 +182,22 @@ export default function HostHandoffPanel() {
   }
 
   async function exportWorkspace() {
-    await workspaceAction('正在导出 CLI 工作副本…', async () => {
+    await workspaceAction(ti('hostPanel.wsExporting'), async () => {
       const source = captureSource();
       const revision = fileRevision.current;
-      if (!source.projectId) throw new Error('请先打开项目。');
+      if (!source.projectId) throw new Error(ti('hostPanel.errOpenProject'));
       const graph = await hydrate(source);
       assertCurrent(source, revision);
       // Scan the hydrated snapshot that actually leaves the device, including
       // vaulted attachment text. A cancelled confirmation never downloads.
       if (!await confirmIfSensitive(graph.nodes)) {
-        setWorkspaceStatus('已取消导出，未下载工作副本。'); return;
+        setWorkspaceStatus(ti('hostPanel.wsExportCancelled')); return;
       }
       assertCurrent(source, revision);
       const bundle = await createWorkspace(graph);
       assertCurrent(source, revision);
       downloadFile(`${filename(source.name)}.workspace.json`, JSON.stringify(bundle, null, 2), 'application/json');
-      setWorkspaceStatus('已导出 revision 0 工作副本，包含完整图及附件。CLI 修改后请显式导入；本页继续编辑会使原基线失效。');
+      setWorkspaceStatus(ti('hostPanel.wsExported'));
     });
   }
 
@@ -197,12 +205,12 @@ export default function HostHandoffPanel() {
     if (busyRef.current) return;
     setWorkspacePreview(null);
     fileRevision.current++;
-    await workspaceAction('正在校验 CLI 工作副本…', async () => {
-      if (file.size > 32 * 1024 * 1024) throw new Error('TOO_LARGE: 工作副本不能超过 32 MiB。');
-      if (!/\.workspace\.json$/i.test(file.name)) throw new Error('请选择 .workspace.json 文件。');
+    await workspaceAction(ti('hostPanel.wsValidating'), async () => {
+      if (file.size > 32 * 1024 * 1024) throw new Error(`TOO_LARGE: ${ti('hostPanel.errTooLarge')}`);
+      if (!/\.workspace\.json$/i.test(file.name)) throw new Error(ti('hostPanel.errPickWorkspace'));
       const source = captureSource();
       const revision = fileRevision.current;
-      if (!source.projectId) throw new Error('请先打开工作副本所属的项目；导入不会创建新项目。');
+      if (!source.projectId) throw new Error(ti('hostPanel.errOpenOwnerProject'));
       const raw: unknown = JSON.parse(await file.text());
       await validateWorkspace(raw);
       const bundle = raw as WorkspaceBundle;
@@ -216,25 +224,25 @@ export default function HostHandoffPanel() {
       assertCurrent(source, revision);
       setWorkspacePreview({ source, fileRevision: revision, bundle, baseHash,
         nodes: changeCounts(normalizedCurrent.nodes, next.nodes), edges: changeCounts(normalizedCurrent.edges, next.edges) });
-      setWorkspaceStatus(`已校验 revision ${bundle.revision}，尚未应用。核对增删改数量后，点击“应用到当前项目”。`);
+      setWorkspaceStatus(fmt(ti('hostPanel.wsValidated'), { revision: bundle.revision }));
     });
   }
 
   async function applyWorkspace() {
-    await workspaceAction('正在备份并应用 CLI 工作副本…', async () => {
+    await workspaceAction(ti('hostPanel.wsApplying'), async () => {
       const preview = workspacePreview;
       if (!preview || !sourceIsCurrent(preview.source) || preview.fileRevision !== fileRevision.current) {
-        throw new Error('SYNC_CONFLICT: 预览已失效，请重新导入工作副本。');
+        throw new Error(`SYNC_CONFLICT: ${ti('hostPanel.errPreviewGone')}`);
       }
       const source = preview.source;
       const isCurrent = () => sourceIsCurrent(source) && preview.fileRevision === fileRevision.current;
       const current = await hydrate(source);
       if (await graphRevision(current) !== preview.baseHash || !isCurrent()) {
-        throw new Error('SYNC_CONFLICT: 图或附件已改变，请重新导入工作副本。');
+        throw new Error(`SYNC_CONFLICT: ${ti('hostPanel.errGraphOrAttachmentChanged')}`);
       }
       await validateWorkspace(preview.bundle);
       const next = await acceptWorkspace(current, preview.bundle);
-      if (!isCurrent()) throw new Error('SYNC_CONFLICT: 图已改变，请重新导入工作副本。');
+      if (!isCurrent()) throw new Error(`SYNC_CONFLICT: ${ti('hostPanel.errGraphChanged')}`);
       const backupKey = await commitWorkspaceGraph({
         name: projectStorageKey(source.projectId!), graph: next, originalGraph: current, isCurrent,
         watch: (abort) => {
@@ -258,7 +266,7 @@ export default function HostHandoffPanel() {
       setWorkspacePreview(null);
       fileRevision.current++;
       setWorkspaceBackupKey(backupKey);
-      setWorkspaceStatus(`已应用 revision ${preview.bundle.revision}，项目 ID ${source.projectId} 不变，未新建项目。原图备份已保存。再次编辑 CLI 时请重新导出工作副本。`);
+      setWorkspaceStatus(fmt(ti('hostPanel.wsApplied'), { revision: preview.bundle.revision, id: source.projectId! }));
     });
   }
 
@@ -266,49 +274,49 @@ export default function HostHandoffPanel() {
     setPreview(null);
     setStatus(null);
     fileRevision.current++;
-    await run('正在导入图文件…', async () => {
-      if (isViewerMode) throw new Error('只读查看模式不能导入或回写。请返回可编辑画布。');
-      if (!CANVAS_FILE_SUFFIX.test(file.name)) throw new Error('请选择原生 .weft.json 图文件。');
+    await run(ti('hostPanel.importingGraph'), async () => {
+      if (isViewerMode) throw new Error(ti('hostPanel.errViewerImport'));
+      if (!CANVAS_FILE_SUFFIX.test(file.name)) throw new Error(ti('hostPanel.errPickGraph'));
       const raw: unknown = JSON.parse(await file.text());
       if (!raw || typeof raw !== 'object' || !('nodes' in raw) || !Array.isArray(raw.nodes)
         || !('edges' in raw) || !Array.isArray(raw.edges) || ('format' in raw) || ('kind' in raw)) {
-        throw new Error('这不是原生 Weft 图文件，请勿使用交接包或宿主结果文件。');
+        throw new Error(ti('hostPanel.errNotNative'));
       }
       // Wait for initial hydration so it cannot overwrite a first import.
       await bootProjects();
-      if (useProjects.getState().switching) throw new Error('项目正在切换，请稍后重新导入。');
+      if (useProjects.getState().switching) throw new Error(ti('hostPanel.errSwitching'));
       const result = await parseImportFile(file);
-      if (result.kind !== 'own' || !result.ok) throw new Error('图文件未导入：文件无效或导入已取消。');
+      if (result.kind !== 'own' || !result.ok) throw new Error(ti('hostPanel.errGraphNotImported'));
       setChosenTarget(null);
-      setNotice(`已导入 ${file.name}。请选择目标节点再编译交接。`);
+      setNotice(fmt(ti('hostPanel.graphImported'), { name: file.name }));
     });
   }
 
   async function compile() {
     setPreview(null);
-    await run('正在编译交接…', async () => {
+    await run(ti('hostPanel.compiling'), async () => {
       const source = captureSource();
       const revision = fileRevision.current;
-      if (!target || !source.nodes.some((n) => n.id === target && isTarget(n))) throw new Error('请先选择一个非材料目标节点。');
+      if (!target || !source.nodes.some((n) => n.id === target && isTarget(n))) throw new Error(ti('hostPanel.errPickTarget'));
       const graph = await hydrate(source);
       assertCurrent(source, revision);
       const bundle = await createHandoff(graph, target, { host, allowStale });
       assertCurrent(source, revision);
       setPreview({ source, bundle, target, host });
       setStatus({ source, value: getHandoffStatus(graph) });
-      setNotice('交接已编译，尚未运行。下载文件后由宿主接收并验证隔离。');
+      setNotice(ti('hostPanel.compiled'));
     });
   }
 
   async function importResult(file: File) {
     setPreview(null);
     fileRevision.current++;
-    await run('正在校验并回写结果…', async () => {
-      if (isViewerMode) throw new Error('只读查看模式不能回写结果。');
-      if (!/\.host-result\.json$/i.test(file.name)) throw new Error('请选择 .host-result.json 文件。');
+    await run(ti('hostPanel.validatingResult'), async () => {
+      if (isViewerMode) throw new Error(ti('hostPanel.errViewerResult'));
+      if (!/\.host-result\.json$/i.test(file.name)) throw new Error(ti('hostPanel.errPickResult'));
       const source = captureSource();
       const revision = fileRevision.current;
-      if (!source.projectId) throw new Error('请先导入图文件或打开项目，再回写结果。');
+      if (!source.projectId) throw new Error(ti('hostPanel.errNeedProject'));
       const result = JSON.parse(await file.text()) as HostResult;
       const graph = await hydrate(source);
       assertCurrent(source, revision);
@@ -318,7 +326,7 @@ export default function HostHandoffPanel() {
       useStore.setState({ nodes: next.nodes });
       useStore.getState().recomputeStaleness(false);
       await flushPendingWrites();
-      setNotice(`已回写 ${file.name}；保留项目 ID ${source.projectId}，未创建新图。`);
+      setNotice(fmt(ti('hostPanel.resultApplied'), { name: file.name, id: source.projectId }));
     });
   }
 
@@ -328,33 +336,34 @@ export default function HostHandoffPanel() {
       event.stopPropagation();
       if (event.key === 'Escape' && open) { event.preventDefault(); close(); }
     }}>
-      <button ref={launcherRef} type="button" className="host-handoff-launcher" aria-label="打开宿主交接"
+      <button ref={launcherRef} type="button" className="host-handoff-launcher" aria-label={t('hostPanel.open')}
         aria-expanded={open} aria-controls="host-handoff-panel" data-testid="host-handoff-open"
         onClick={() => open ? close() : setOpen(true)}>
-        <ArrowRightLeft size={16} strokeWidth={1.75} aria-hidden="true" />宿主交接
-        {bridge.state === 'on' && <span className="host-handoff-live-dot" data-testid="canvas-bridge-dot" title="本机 Agent 可实时编辑此画布" />}
+        <ArrowRightLeft size={16} strokeWidth={1.75} aria-hidden="true" />{t('hostPanel.title')}
+        {bridge.state === 'on' && <span className="host-handoff-live-dot" data-testid="canvas-bridge-dot" title={t('hostPanel.liveDot')} />}
       </button>
       {open && <aside id="host-handoff-panel" className="host-handoff-panel" aria-labelledby="host-handoff-title" data-testid="host-handoff-panel">
         <header className="host-handoff-header">
-          <h2 id="host-handoff-title">宿主交接</h2>
-          <button ref={closeRef} type="button" className="host-handoff-close" aria-label="关闭宿主交接" onClick={close}>
+          <h2 id="host-handoff-title">{t('hostPanel.title')}</h2>
+          <button ref={closeRef} type="button" className="host-handoff-close" aria-label={t('hostPanel.close')}
+            data-testid="host-handoff-close" onClick={close}>
             <X size={18} strokeWidth={1.75} aria-hidden="true" />
           </button>
         </header>
         <div className="host-handoff-body">
-          <p className="host-handoff-boundary">文件交接：完整图编辑保留，自动运行及旧会话隔离须由宿主验证</p>
-          <p className="host-handoff-muted">编译与状态查询不调用模型、不启动宿主。关闭后可继续编辑原画布。</p>
-          {isViewerMode && <p className="host-handoff-muted">当前为只读查看模式，导入和回写已禁用。</p>}
-          <section aria-label="本机 Agent 实时编辑" className="canvas-bridge-section">
-            <h3>本机 Agent 实时编辑</h3>
+          <p className="host-handoff-boundary">{t('hostPanel.boundary')}</p>
+          <p className="host-handoff-muted">{t('hostPanel.noModel')}</p>
+          {isViewerMode && <p className="host-handoff-muted">{t('hostPanel.viewer')}</p>}
+          <section aria-label={t('hostPanel.bridgeTitle')} className="canvas-bridge-section">
+            <h3>{t('hostPanel.bridgeTitle')}</h3>
             <label className="host-handoff-check">
               <input type="checkbox" data-testid="canvas-bridge-toggle" checked={bridge.state !== 'off'} disabled={isViewerMode}
                 onChange={(event) => event.target.checked ? startCanvasBridge() : stopCanvasBridge()} />
-              允许本机 Agent 编辑此画布
+              {t('hostPanel.bridgeToggle')}
             </label>
-            <p className="host-handoff-muted">开启后，本机 Agent 可以用 <code>canvas-*</code> 命令（<code>weft graph</code> 或已安装 Skill 的脚本）读取画布、开分支、连线、引用、编译上下文并回写回答。每次修改都经过与 CLI 工作副本相同的校验，按连线方向自动排版，可撤销，并记入事件日志。只接受本机请求，关闭页面或取消勾选即停止。</p>
-            <p className="workspace-status" data-testid="canvas-bridge-status" role="status" aria-live="polite">
-              {bridge.state === 'off' ? '未开启' : bridge.state === 'connecting' ? '正在连接本地服务…' : bridge.state === 'on' ? '已开启：等待本机 Agent 的请求' : bridge.error}
+            <p className="host-handoff-muted">{withCode(t('hostPanel.bridgeHelp'))}</p>
+            <p className="workspace-status" data-testid="canvas-bridge-status" data-state={bridge.state} role="status" aria-live="polite">
+              {bridge.state === 'off' ? t('hostPanel.bridgeOff') : bridge.state === 'connecting' ? t('hostPanel.bridgeConnecting') : bridge.state === 'on' ? t('hostPanel.bridgeOn') : bridge.error}
             </p>
             {bridge.activity.length > 0 && <ul className="canvas-bridge-activity" data-testid="canvas-bridge-activity">
               {bridge.activity.slice(0, 6).map((a, i) => <li key={i} className={a.ok ? '' : 'is-error'}>
@@ -362,59 +371,60 @@ export default function HostHandoffPanel() {
               </li>)}
             </ul>}
           </section>
-          <section aria-label="本地图文件">
-            <h3>本地图文件</h3>
-            <p>{activeId ? projectName : '尚无项目，可先导入本地图文件'}</p>
-            {activeId && <p className="host-handoff-id">项目 ID：{activeId}</p>}
-            <label className="host-handoff-file"><Upload size={14} aria-hidden="true" />导入 .weft.json
-              <input type="file" accept=".weft.json,application/json" aria-label="导入本地 Weft 图文件"
+          <section aria-label={t('hostPanel.graphTitle')}>
+            <h3>{t('hostPanel.graphTitle')}</h3>
+            <p>{activeId ? projectName : t('hostPanel.noProject')}</p>
+            {activeId && <p className="host-handoff-id">{fmt(t('hostPanel.projectId'), { id: activeId })}</p>}
+            <label className="host-handoff-file"><Upload size={14} aria-hidden="true" />{t('hostPanel.importGraph')}
+              <input type="file" accept=".weft.json,application/json" aria-label={t('hostPanel.importGraphAria')}
                 data-testid="host-handoff-import-graph" disabled={locked || isViewerMode}
                 onChange={(event) => { const file = event.currentTarget.files?.[0]; event.currentTarget.value = ''; if (file) void importGraph(file); }} />
             </label>
             <button type="button" className="host-handoff-button" disabled={locked || !activeId || isViewerMode}
-              aria-label="导出当前项目 weft.json" onClick={() => void run('正在导出图文件…', () => exportActiveProjectJson())}>
-              <Download size={14} aria-hidden="true" />导出本地图（保留敏感扫描）
+              aria-label={t('hostPanel.exportGraphAria')} data-testid="host-handoff-export-graph"
+              onClick={() => void run(ti('hostPanel.exportingGraph'), () => exportActiveProjectJson())}>
+              <Download size={14} aria-hidden="true" />{t('hostPanel.exportGraph')}
             </button>
           </section>
-          <section aria-label="CLI 工作副本" className="workspace-section">
-            <h3>CLI 工作副本</h3>
-            <p className="host-handoff-muted">显式导出 → CLI 编辑 → 导入预览 → 应用到同一项目；不是实时同步。原生图文件导入仍用于创建副本。</p>
-            <p className="host-handoff-muted">下载包含完整图、答案历史和全部附件，可能含敏感内容；导出保留敏感扫描确认。</p>
+          <section aria-label={t('hostPanel.wsTitle')} className="workspace-section">
+            <h3>{t('hostPanel.wsTitle')}</h3>
+            <p className="host-handoff-muted">{t('hostPanel.wsFlow')}</p>
+            <p className="host-handoff-muted">{t('hostPanel.wsSensitive')}</p>
             <button type="button" className="host-handoff-button" data-testid="workspace-export"
               disabled={locked || !activeId || isViewerMode} onClick={() => void exportWorkspace()}>
-              <Download size={14} aria-hidden="true" />导出CLI工作副本
+              <Download size={14} aria-hidden="true" />{t('hostPanel.wsExport')}
             </button>
-            <label className="host-handoff-file"><Upload size={14} aria-hidden="true" />导入CLI工作副本
-              <input type="file" accept=".workspace.json,application/json" aria-label="导入CLI工作副本"
+            <label className="host-handoff-file"><Upload size={14} aria-hidden="true" />{t('hostPanel.wsImport')}
+              <input type="file" accept=".workspace.json,application/json" aria-label={t('hostPanel.wsImport')}
                 data-testid="workspace-import" disabled={locked || !activeId || isViewerMode}
                 onChange={(event) => { const file = event.currentTarget.files?.[0]; event.currentTarget.value = ''; if (file) void importWorkspace(file); }} />
             </label>
             {liveWorkspacePreview && <div className="workspace-preview" data-testid="workspace-preview">
               <dl>
                 <dt>revision</dt><dd>{liveWorkspacePreview.bundle.revision}</dd>
-                <dt>项目 ID</dt><dd>{liveWorkspacePreview.bundle.projectId}</dd>
-                <dt>节点增 / 删 / 改</dt><dd>{liveWorkspacePreview.nodes.added} / {liveWorkspacePreview.nodes.removed} / {liveWorkspacePreview.nodes.modified}</dd>
-                <dt>边增 / 删 / 改</dt><dd>{liveWorkspacePreview.edges.added} / {liveWorkspacePreview.edges.removed} / {liveWorkspacePreview.edges.modified}</dd>
+                <dt>{t('hostPanel.projectIdTerm')}</dt><dd>{liveWorkspacePreview.bundle.projectId}</dd>
+                <dt>{t('hostPanel.nodeChanges')}</dt><dd>{liveWorkspacePreview.nodes.added} / {liveWorkspacePreview.nodes.removed} / {liveWorkspacePreview.nodes.modified}</dd>
+                <dt>{t('hostPanel.edgeChanges')}</dt><dd>{liveWorkspacePreview.edges.added} / {liveWorkspacePreview.edges.removed} / {liveWorkspacePreview.edges.modified}</dd>
               </dl>
-              <p className="host-handoff-muted">仅接受与导出基线完全一致的当前图。应用前保存本地原图备份，不生成答案。</p>
+              <p className="host-handoff-muted">{t('hostPanel.wsBaseline')}</p>
               <button type="button" className="host-handoff-button host-handoff-primary" data-testid="workspace-apply"
-                disabled={locked || isViewerMode} onClick={() => void applyWorkspace()}>应用到当前项目</button>
+                disabled={locked || isViewerMode} onClick={() => void applyWorkspace()}>{t('hostPanel.wsApply')}</button>
             </div>}
-            <p className="workspace-status" data-testid="workspace-status" role="status" aria-live="polite">{workspaceStatus}</p>
-            <p className="host-handoff-muted">本地恢复备份位于 IndexedDB → keyval-store → keyval，键前缀 weft:workspace-backup:。备份含原始保存封装及可恢复的完整原图。</p>
-            {workspaceBackupKey && <p className="host-handoff-id">本次备份键：{workspaceBackupKey}</p>}
+            <p className="workspace-status" data-testid="workspace-status" role="status" aria-live="polite">{workspaceStatus ?? t('hostPanel.wsIdle')}</p>
+            <p className="host-handoff-muted">{t('hostPanel.wsBackupWhere')}</p>
+            {workspaceBackupKey && <p className="host-handoff-id">{fmt(t('hostPanel.wsBackupKey'), { key: workspaceBackupKey })}</p>}
           </section>
-          <section aria-label="编译文件交接">
-            <h3>编译交接</h3>
-            <label className="host-handoff-field">目标节点
-              <select aria-label="交接目标节点" data-testid="host-handoff-target" value={target} disabled={locked || !targets.length}
+          <section aria-label={t('hostPanel.compileAria')}>
+            <h3>{t('hostPanel.compileTitle')}</h3>
+            <label className="host-handoff-field">{t('hostPanel.target')}
+              <select aria-label={t('hostPanel.targetAria')} data-testid="host-handoff-target" value={target} disabled={locked || !targets.length}
                 onChange={(event) => { setChosenTarget({ projectId: activeId, id: event.target.value }); setPreview(null); setError(null); setNotice(''); }}>
-                {!targets.length && <option value="">请先添加或导入非材料节点</option>}
-                {targets.map((node) => <option key={node.id} value={node.id}>{(node.data.question || node.data.instruction || '未命名节点').slice(0, 55)} · {node.id}</option>)}
+                {!targets.length && <option value="">{t('hostPanel.noTargets')}</option>}
+                {targets.map((node) => <option key={node.id} value={node.id}>{(node.data.question || node.data.instruction || t('hostPanel.unnamed')).slice(0, 55)} · {node.id}</option>)}
               </select>
             </label>
-            <label className="host-handoff-field">接收宿主
-              <select aria-label="接收宿主" data-testid="host-handoff-host" value={host} disabled={locked}
+            <label className="host-handoff-field">{t('hostPanel.host')}
+              <select aria-label={t('hostPanel.host')} data-testid="host-handoff-host" value={host} disabled={locked}
                 onChange={(event) => { setHost(event.target.value); setPreview(null); setError(null); setNotice(''); }}>
                 <option value="codex">codex</option><option value="claude-code">claude-code</option><option value="dsh">dsh</option>
               </select>
@@ -422,52 +432,52 @@ export default function HostHandoffPanel() {
             <label className="host-handoff-check" data-testid="host-handoff-allow-stale">
               <input type="checkbox" checked={allowStale} disabled={locked}
                 onChange={(event) => { setStaleConsent(event.target.checked ? { projectId: activeId, target, host } : null); setPreview(null); setError(null); setNotice(''); }} />
-              允许携带过期答案（默认阻止；过期标记仍会保留在交接中）
+              {t('hostPanel.allowStale')}
             </label>
             <button type="button" className="host-handoff-button host-handoff-primary" disabled={locked || !target}
-              data-testid="host-handoff-compile" onClick={() => void compile()}>编译交接</button>
+              data-testid="host-handoff-compile" onClick={() => void compile()}>{t('hostPanel.compileTitle')}</button>
             {livePreview && <div className="host-handoff-preview" data-testid="host-handoff-preview">
               <dl>
-                <dt>交接 ID</dt><dd>{livePreview.id}</dd>
-                <dt>目标节点</dt><dd>{livePreview.target}</dd>
+                <dt>{t('hostPanel.handoffId')}</dt><dd>{livePreview.id}</dd>
+                <dt>{t('hostPanel.target')}</dt><dd>{livePreview.target}</dd>
                 <dt>contextHash</dt><dd data-testid="host-handoff-context-hash">{livePreview.contextHash}</dd>
-                <dt>图片数量</dt><dd>{livePreview.images.length}</dd>
-                <dt>旧会话隔离</dt><dd>未验证（isolationVerified: false）</dd>
+                <dt>{t('hostPanel.imageCount')}</dt><dd>{livePreview.images.length}</dd>
+                <dt>{t('hostPanel.isolation')}</dt><dd>{t('hostPanel.isolationUnverified')}</dd>
               </dl>
               <h4>warnings</h4>
-              {livePreview.warnings.length ? <ul>{livePreview.warnings.map((warning, i) => <li key={i}>{warning}</li>)}</ul> : <p>无编译警告；不代表宿主隔离已验证。</p>}
-              <h4>messages 原文</h4>
+              {livePreview.warnings.length ? <ul>{livePreview.warnings.map((warning, i) => <li key={i}>{warning}</li>)}</ul> : <p>{t('hostPanel.noWarnings')}</p>}
+              <h4>{t('hostPanel.messagesTitle')}</h4>
               {livePreview.messages.map((message, i) => <div key={i} className="host-handoff-message">
                 <h5>{i + 1}. {message.role}</h5><pre>{message.content}</pre>
               </div>)}
-              <p className="host-handoff-muted">交接包含完整图及材料，请仅交给可信宿主。</p>
+              <p className="host-handoff-muted">{t('hostPanel.trustedHost')}</p>
               <button type="button" className="host-handoff-button" disabled={locked} data-testid="host-handoff-download"
-                onClick={() => void run('正在下载交接文件…', async () => {
-                  if (!preview || !sourceIsCurrent(preview.source)) throw new Error('图已改变，请重新编译交接。');
+                onClick={() => void run(ti('hostPanel.downloading'), async () => {
+                  if (!preview || !sourceIsCurrent(preview.source)) throw new Error(ti('hostPanel.errRecompile'));
                   downloadFile(`${filename(projectName)}.handoff.json`, JSON.stringify(livePreview, null, 2), 'application/json');
-                })}><Download size={14} aria-hidden="true" />下载 .handoff.json</button>
+                })}><Download size={14} aria-hidden="true" />{t('hostPanel.download')}</button>
             </div>}
           </section>
-          <section aria-label="回写宿主结果">
-            <h3>回写宿主结果</h3>
-            <p className="host-handoff-muted">只接受当前图对应的结果。重复或过期结果会被拒绝，不改动图。</p>
-            <p className="host-handoff-muted">回写只更新过期标记并保存，不因本次回写启动模型评判。</p>
-            <label className="host-handoff-file"><Upload size={14} aria-hidden="true" />导入 .host-result.json
-              <input type="file" accept=".host-result.json,application/json" aria-label="导入宿主结果文件"
+          <section aria-label={t('hostPanel.resultTitle')}>
+            <h3>{t('hostPanel.resultTitle')}</h3>
+            <p className="host-handoff-muted">{t('hostPanel.resultOnlyCurrent')}</p>
+            <p className="host-handoff-muted">{t('hostPanel.resultNoJudge')}</p>
+            <label className="host-handoff-file"><Upload size={14} aria-hidden="true" />{t('hostPanel.importResult')}
+              <input type="file" accept=".host-result.json,application/json" aria-label={t('hostPanel.importResultAria')}
                 data-testid="host-handoff-import-result" disabled={locked || !activeId || isViewerMode}
                 onChange={(event) => { const file = event.currentTarget.files?.[0]; event.currentTarget.value = ''; if (file) void importResult(file); }} />
             </label>
           </section>
-          <section aria-label="交接状态与重算计划" data-testid="host-handoff-status">
-            <h3>状态与重算计划</h3>
-            <p className="host-handoff-muted">仅列出当前图的真实节点 ID，不触发生成。plan 按依赖顺序排列重算候选，每步回写后须重新编译；blocked 表示重算互相依赖。</p>
+          <section aria-label={t('hostPanel.statusAria')} data-testid="host-handoff-status">
+            <h3>{t('hostPanel.statusTitle')}</h3>
+            <p className="host-handoff-muted">{t('hostPanel.statusHelp')}</p>
             {liveStatus ? <dl>
-              <dt>stale · 已过期 / 重算候选</dt><dd>{liveStatus.stale.length ? liveStatus.stale.join('\n') : '无'}</dd>
-              <dt>unknown · 来源未知</dt><dd>{liveStatus.unknown.length ? liveStatus.unknown.join('\n') : '无'}</dd>
-              <dt>plan · 按依赖排序的重算计划</dt><dd>{liveStatus.plan.length ? liveStatus.plan.join(' → ') : '无'}</dd>
-              <dt>blocked · 需先拆解互依</dt><dd>{liveStatus.blocked.length ? liveStatus.blocked.join('\n') : '无'}</dd>
-              <dt>replay · 已有交接回执</dt><dd>{liveStatus.replay.length ? liveStatus.replay.join('\n') : '无'}</dd>
-            </dl> : <p>尚无当前图的状态结果。</p>}
+              <dt>{t('hostPanel.stStale')}</dt><dd>{liveStatus.stale.length ? liveStatus.stale.join('\n') : t('hostPanel.none')}</dd>
+              <dt>{t('hostPanel.stUnknown')}</dt><dd>{liveStatus.unknown.length ? liveStatus.unknown.join('\n') : t('hostPanel.none')}</dd>
+              <dt>{t('hostPanel.stPlan')}</dt><dd>{liveStatus.plan.length ? liveStatus.plan.join(' → ') : t('hostPanel.none')}</dd>
+              <dt>{t('hostPanel.stBlocked')}</dt><dd>{liveStatus.blocked.length ? liveStatus.blocked.join('\n') : t('hostPanel.none')}</dd>
+              <dt>{t('hostPanel.stReplay')}</dt><dd>{liveStatus.replay.length ? liveStatus.replay.join('\n') : t('hostPanel.none')}</dd>
+            </dl> : <p>{t('hostPanel.noStatus')}</p>}
           </section>
           <div aria-live="polite" role="status" className="host-handoff-notice">{busy || notice}</div>
           {error && <div role="alert" className="host-handoff-error" data-testid="host-handoff-error">{error}</div>}

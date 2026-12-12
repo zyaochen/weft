@@ -3,6 +3,7 @@ import type { PersistStorage, StorageValue } from 'zustand/middleware';
 import type { GraphSnapshot } from './host-handoff';
 import { canonicalStringify } from './context-bundle';
 import { toast } from './ui-store';
+import { t, fmt, type MessageKey } from '../i18n';
 
 const WRITE_DELAY_MS = 1000;
 // The same database/store used by idb-keyval's default helpers and the vault.
@@ -31,9 +32,9 @@ let hydration: HydrationTransaction | null = null;
 
 /** Keep ordinary edits on the displayed graph's key until the synchronous merge. */
 export function beginProjectHydration(source: string, target: string): HydrationTransaction {
-  if (hydration) throw conflict('另一个项目仍在载入。');
+  if (hydration) throw conflict('persist.otherLoading');
   if (pending.has(source) || latest.has(source) || failures.has(source)) {
-    throw failures.get(source) ?? conflict('原项目仍有未保存编辑，不能载入其他项目。');
+    throw failures.get(source) ?? conflict('persist.sourceUnsaved');
   }
   hydration = { source, target, sourceGeneration: generation(source),
     targetGeneration: generation(target), merged: false, completed: false };
@@ -43,16 +44,16 @@ function assertHydrationUnchanged(transaction: HydrationTransaction): void {
   if (hydration !== transaction || transaction.merged ||
       generation(transaction.source) !== transaction.sourceGeneration ||
       generation(transaction.target) !== transaction.targetGeneration) {
-    throw conflict('载入期间发生了编辑，已取消切换；编辑和选区保留在原项目，请再次切换。');
+    throw conflict('persist.editedWhileLoading');
   }
   for (const key of [transaction.source, transaction.target]) {
     if (failures.has(key)) throw failures.get(key);
-    if (pending.has(key) || latest.has(key)) throw conflict('本页仍有未保存编辑，不能重新载入并丢弃。');
+    if (pending.has(key) || latest.has(key)) throw conflict('persist.pageUnsaved');
   }
 }
 /** Called LAST in merge, with no await before Zustand installs the new graph. */
 export function acceptProjectHydration(): void {
-  if (!hydration) throw conflict('未建立项目载入事务，拒绝覆盖当前画布。');
+  if (!hydration) throw conflict('persist.noTransaction');
   assertHydrationUnchanged(hydration);
   hydration.merged = true;
 }
@@ -63,10 +64,10 @@ export function recordProjectHydration(error?: unknown): void {
 }
 /** Zustand catches hydrate errors; make that outcome explicit to the project owner. */
 export function finishProjectHydration(transaction: HydrationTransaction): void {
-  if (hydration !== transaction) throw conflict('项目载入事务已改变。');
+  if (hydration !== transaction) throw conflict('persist.transactionChanged');
   hydration = null;
   if (transaction.error !== undefined) throw transaction.error;
-  if (!transaction.completed || !transaction.merged) throw conflict('项目载入未完成，保留原画布。');
+  if (!transaction.completed || !transaction.merged) throw conflict('persist.loadIncomplete');
 }
 
 function normalize(value: unknown): unknown {
@@ -76,10 +77,10 @@ function normalize(value: unknown): unknown {
   return value ?? null;
 }
 function fingerprint(value: unknown): string { return canonicalStringify(normalize(value)); }
-function conflict(message: string): Error { return new Error(`SYNC_CONFLICT: ${message}`); }
+function conflict(key: MessageKey): Error { return new Error(`SYNC_CONFLICT: ${t(key)}`); }
 function report(name: string, error: unknown): Error {
   const err = error instanceof Error ? error : new Error(String(error));
-  if (!failures.has(name)) toast('error', `保存失败（${name}）：${err.message}。未保存的编辑仍在当前页面，请先导出备份，不要刷新。`, 15000);
+  if (!failures.has(name)) toast('error', fmt(t('persist.saveFailed'), { name, msg: err.message }), 15000);
   failures.set(name, err);
   return err;
 }
@@ -92,7 +93,7 @@ function enqueue<T>(operation: () => Promise<T>): Promise<T> {
 }
 function assertBaseline(name: string, raw: unknown): void {
   if (!observed.has(name) || fingerprint(raw) !== observed.get(name)) {
-    throw conflict('磁盘图已被其他标签页修改，或本页尚未读取保存基线；拒绝覆盖。请导出本页编辑后重新打开项目。');
+    throw conflict('persist.diskChanged');
   }
 }
 
@@ -165,13 +166,13 @@ export function createIdbObjectStorage<S>(): PersistStorage<S> {
       const transaction = hydration;
       const readGeneration = generation(name);
       const check = () => {
-        if (generation(name) !== readGeneration) throw conflict('读取期间发生了编辑，拒绝覆盖本页数据。');
+        if (generation(name) !== readGeneration) throw conflict('persist.editedWhileReading');
         if (transaction) {
-          if (transaction.target !== name) throw conflict('项目载入 key 不匹配。');
+          if (transaction.target !== name) throw conflict('persist.keyMismatch');
           assertHydrationUnchanged(transaction);
         }
         if (failures.has(name)) throw failures.get(name);
-        if (pending.has(name) || latest.has(name)) throw conflict('本页仍有未保存编辑，不能重新载入并丢弃。');
+        if (pending.has(name) || latest.has(name)) throw conflict('persist.pageUnsaved');
       };
       return enqueue(async () => {
         check();
@@ -179,7 +180,7 @@ export function createIdbObjectStorage<S>(): PersistStorage<S> {
         check(); // A write may have been queued while IndexedDB was reading.
         const envelope = normalize(raw) as StorageValue<S> | null;
         if (envelope !== null && (typeof envelope !== 'object' || !envelope.state || envelope.version !== 1)) {
-          throw conflict('项目数据不是受支持的 persist envelope，拒绝载入为空画布。');
+          throw conflict('persist.badEnvelope');
         }
         observed.set(name, fingerprint(raw));
         return envelope;
@@ -229,7 +230,7 @@ export async function commitWorkspaceGraph(options: WorkspaceCommitOptions): Pro
   const { name, graph, isCurrent, watch, publish } = options;
   await flushPendingWrites(name);
   return enqueue(async () => {
-    if (!isCurrent() || pending.has(name)) throw conflict('图已改变，请重新导入工作副本。');
+    if (!isCurrent() || pending.has(name)) throw conflict('hostPanel.errGraphChanged');
     if (failures.has(name)) throw failures.get(name);
     const backupKey = `weft:workspace-backup:${graph.projectId}:${Date.now()}:${crypto.randomUUID()}`;
     let oldRaw: unknown;
@@ -251,11 +252,11 @@ export async function commitWorkspaceGraph(options: WorkspaceCommitOptions): Pro
         const tx = transaction = objectStore.transaction;
         let failure: unknown;
         tx.onerror = () => { failure ??= tx.error; };
-        tx.onabort = () => reject(invalid ? conflict('提交期间发生编辑或项目切换，已中止；本页编辑保留。') : failure ?? tx.error ?? new Error('IndexedDB transaction aborted'));
+        tx.onabort = () => reject(invalid ? conflict('persist.commitAborted') : failure ?? tx.error ?? new Error('IndexedDB transaction aborted'));
         tx.oncomplete = () => {
           diskCommitted = true;
           // No await between this final gate and publishing the graph.
-          if (invalid || !isCurrent()) { reject(conflict('提交结束时图已改变，正在恢复原磁盘图。')); return; }
+          if (invalid || !isCurrent()) { reject(conflict('persist.changedAtCommitEnd')); return; }
           observed.set(name, nextHash);
           publishingKey = name;
           published = true;
@@ -266,15 +267,15 @@ export async function commitWorkspaceGraph(options: WorkspaceCommitOptions): Pro
         const request = objectStore.get(name);
         request.onsuccess = () => {
           try {
-            if (invalid || !isCurrent() || pending.has(name)) throw conflict('图已改变，拒绝提交。');
+            if (invalid || !isCurrent() || pending.has(name)) throw conflict('persist.changedRefuseCommit');
             oldRaw = request.result;
             assertBaseline(name, oldRaw);
             const envelope = normalize(oldRaw) as StorageValue<Record<string, unknown>> | null;
             if (envelope !== null && (typeof envelope !== 'object' || !envelope.state || envelope.version !== 1)) {
-              throw conflict('保存基线不是受支持的 persist envelope。');
+              throw conflict('persist.badBaseline');
             }
             const commit = () => {
-              if (invalid || !isCurrent() || pending.has(name)) throw conflict('提交期间图已改变。');
+              if (invalid || !isCurrent() || pending.has(name)) throw conflict('persist.changedDuringCommit');
               nextEnvelope = { ...envelope, version: 1, state: { ...envelope?.state, nodes: graph.nodes, edges: graph.edges } };
               nextHash = fingerprint(nextEnvelope);
               objectStore.put({ format: 'weft.workspace-backup', version: 1, projectId: graph.projectId,
@@ -295,7 +296,7 @@ export async function commitWorkspaceGraph(options: WorkspaceCommitOptions): Pro
               const vaultRequest = objectStore.get(`att-content:${attachment.id}`);
               vaultRequest.onsuccess = () => {
                 try {
-                  if (!hydrated?.content || vaultRequest.result !== hydrated.content) throw conflict('附件内容已改变或缺失，请重新导入工作副本。');
+                  if (!hydrated?.content || vaultRequest.result !== hydrated.content) throw conflict('persist.attachmentChanged');
                   if (--remaining === 0) commit();
                 } catch (error) { failure = error; tx.abort(); }
               };
@@ -311,7 +312,7 @@ export async function commitWorkspaceGraph(options: WorkspaceCommitOptions): Pro
         observed.set(name, nextHash);
         try { await writeCas(name, oldRaw, oldRaw === undefined); }
         catch (restoreError) {
-          throw report(name, new Error(`${String(restoreError)}；原图备份仍在 ${backupKey}，请先恢复备份。`));
+          throw report(name, new Error(fmt(t('persist.restoreFailed'), { error: String(restoreError), key: backupKey })));
         }
       }
       // Conflicts from another tab latch ordinary saves too; a source edit

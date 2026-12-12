@@ -2,6 +2,7 @@ import { useStore } from '../store';
 import { useProjects } from '../store/projects';
 import { inlineVaultedContent } from './attachment-vault';
 import type { GraphSnapshot } from './host-handoff';
+import { t, fmt } from '../i18n';
 
 export type LiveSource = ReturnType<typeof captureSource>;
 
@@ -27,7 +28,7 @@ export async function hydrate(source: LiveSource): Promise<GraphSnapshot> {
   for (let i = 0; i < source.nodes.length; i++) {
     for (const attachment of source.nodes[i].data.attachments ?? []) {
       if (attachment.contentInVault && !nodes[i].data.attachments?.find((a) => a.id === attachment.id)?.content) {
-        throw new Error(`材料缺失：${attachment.name}。请重新导入完整图文件后再交接。`);
+        throw new Error(fmt(t('hostPanel.errMaterialMissing'), { name: attachment.name }));
       }
     }
   }
