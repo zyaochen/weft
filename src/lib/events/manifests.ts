@@ -67,9 +67,22 @@ export const DSH_MANIFEST: AdapterManifest = {
   contextSurface: OBS_PART, // request/context carries provider+model+window, never messages
 };
 
+// The thinnest log read here: messages and tool calls, nothing else.
+export const CURSOR_MANIFEST: AdapterManifest = {
+  runner: 'cursor', schema: 'cursor-transcript/2026-12',
+  turns: OBS_FULL,          // a user message carrying a question opens a turn; injected ones fold into the turn in progress
+  parenting: OBS_FULL,      // a transcript is one line of messages; subagents are files of their own
+  messages: OBS_PART,       // assistant text folds per turn; the client's wrappers around a question are dropped
+  toolPairing: UNKNOWN,     // calls are recorded, results are not: a failed call reads like one that landed
+  artifactTouch: OBS_PART,  // `path` on read/write/edit and patch headers; deletions and shell commands are not projected
+  compaction: UNKNOWN,      // no boundary is written
+  contextSurface: UNKNOWN,  // the log records messages, not requests
+};
+
 export const MANIFESTS: Record<string, AdapterManifest> = {
   'claude-code': CLAUDE_CODE_MANIFEST,
   codex: CODEX_MANIFEST,
+  cursor: CURSOR_MANIFEST,
   dsh: DSH_MANIFEST,
   pi: PI_MANIFEST,
   weft: WEFT_MANIFEST,

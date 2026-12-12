@@ -140,7 +140,7 @@ interface DesktopAgentsBridge {
 interface WhyFindHit {
   kind: 'turn' | 'memory';
   session: string;
-  runner: 'claude-code' | 'codex' | 'dsh' | 'pi' | 'weft';
+  runner: 'claude-code' | 'codex' | 'cursor' | 'dsh' | 'pi' | 'weft';
   title: string;
   /** the project the hit is about: the session's cwd, or a memory entry's own */
   cwd: string;

@@ -251,6 +251,8 @@ export function sessionToEvents(s: ProjectableSession): CanonicalEvent[] {
         ...(change ? { change } : {}),
       };
       out.push(called);
+      // a log that records calls and no results has no completion to report
+      if (tool.noResult) return;
       const done: ToolCompleted = {
         id: `${callId}/result`, kind: 'tool.completed', ...base, source: src(nativeRef),
         basis: 'observed', completeness: tool.truncated ? 'partial' : 'full',

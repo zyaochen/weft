@@ -39,6 +39,7 @@ import { ClaudeSessionCollector } from '../../src/lib/adapters/claude-code-sessi
 import { CodexSessionCollector } from '../../src/lib/adapters/codex-session';
 import { DshSessionCollector } from '../../src/lib/adapters/dsh-session';
 import { PiSessionCollector } from '../../src/lib/adapters/pi-session';
+import { CursorSessionCollector, cursorOriginOf, cursorSlugOf, cursorTrustFile, cursorTrustedWorkspace } from '../../src/lib/adapters/cursor-session';
 import { decompressZstdFrames } from '../../src/lib/adapters/dsh-zstd';
 import { conclusionOf } from '../../src/lib/turn-insight';
 import type { RunnerTurn } from '../../src/lib/adapters/shared';
@@ -60,7 +61,7 @@ interface FactTurn { i: number; t: string; item?: string; at?: string; q: string
  *  several — a resumed Codex thread opens a new rollout each time — so
  *  the store is keyed by source, and readers group by `id`. */
 interface FactSession {
-  id: string; runner: 'claude-code' | 'codex' | 'dsh' | 'pi' | 'weft'; file: string; mtime: number; size: number;
+  id: string; runner: 'claude-code' | 'codex' | 'cursor' | 'dsh' | 'pi' | 'weft'; file: string; mtime: number; size: number;
   cwd: string; workspace: string; title: string; subagent?: boolean; turns: FactTurn[];
   /** a memory file (Claude Code's memory directory, Codex's memories), not a conversation */
   kind?: 'memory';
@@ -105,8 +106,10 @@ const CONFIG_FILE = path.join(HOME, 'config.json');
 const DSH_ROOT = path.join(process.env.DSH_HOME ?? path.join(os.homedir(), '.dsh'), 'sessions');
 // Pi keeps one JSONL per session under ~/.pi/agent/sessions/<encoded cwd>/
 const PI_ROOT = path.join(os.homedir(), '.pi', 'agent', 'sessions');
+// Cursor keeps one folder per agent transcript under ~/.cursor/projects/<encoded workspace>/agent-transcripts/
+const CURSOR_ROOT = path.join(os.homedir(), '.cursor', 'projects');
 const ROOTS = (process.env.WEFT_SESSION_ROOTS?.split(path.delimiter).filter(Boolean))
-  ?? [path.join(os.homedir(), '.claude', 'projects'), path.join(os.homedir(), '.codex', 'sessions'), DSH_ROOT, PI_ROOT];
+  ?? [path.join(os.homedir(), '.claude', 'projects'), path.join(os.homedir(), '.codex', 'sessions'), DSH_ROOT, PI_ROOT, CURSOR_ROOT];
 
 // What an agent wrote down for itself between sessions. Claude Code keeps one
 // markdown file per fact under <project>/memory/ (frontmatter names it; the
@@ -305,8 +308,8 @@ async function eventsOf(file: string, sourceId?: string): Promise<Projected | nu
   // DSH logs are zstd frames: whole-file decode (the frame walk needs the
   // container), then the same line-by-line collector as everyone else. The
   // other runners' plain JSONL streams through unchanged.
-  let meta: { type?: string; id?: unknown; timestamp?: unknown } = {};
-  let lines: Iterable<string> | AsyncIterable<string>;
+  let meta: { type?: string; id?: unknown; timestamp?: unknown; role?: unknown; message?: unknown } = {};
+  let decoded: string[] | null = null;
   if (file.endsWith('.zstd')) {
     if (!zstdInflate) { zstdSkipped++; return null; }
     let raw: Buffer;
@@ -315,18 +318,26 @@ async function eventsOf(file: string, sourceId?: string): Promise<Projected | nu
     let text: string;
     try { text = Buffer.from(decompressZstdFrames(raw, zstdInflate)).toString('utf8'); } catch { return null; }
     const arr = text.split('\n');
-    try { meta = JSON.parse(arr[0] ?? '') as { type?: string; id?: unknown; timestamp?: unknown }; } catch { /* not json */ }
-    lines = arr;
+    try { meta = JSON.parse(arr[0] ?? '') as typeof meta; } catch { /* not json */ }
+    decoded = arr;
   } else {
-    try { meta = JSON.parse(await firstLine(file)) as { type?: string; id?: unknown; timestamp?: unknown }; } catch { /* not json */ }
-    lines = createInterface({ input: createReadStream(file, { encoding: 'utf8', highWaterMark: 1 << 20 }) });
+    try { meta = JSON.parse(await firstLine(file)) as typeof meta; } catch { /* not json */ }
   }
   // the runner is read off the first line's own signature, never off the folder
   // two runners open with `type: "session"`: Pi's header carries a string
-  // timestamp, DSH's a numeric createdAt
-  const runner: 'claude-code' | 'codex' | 'dsh' | 'pi' = meta.type === 'session_meta' ? 'codex'
-    : (meta.type === 'session' && typeof meta.id === 'string') ? (typeof meta.timestamp === 'string' ? 'pi' : 'dsh') : 'claude-code';
-  const collector = runner === 'codex' ? new CodexSessionCollector() : runner === 'dsh' ? new DshSessionCollector() : runner === 'pi' ? new PiSessionCollector() : new ClaudeSessionCollector();
+  // timestamp, DSH's a numeric createdAt. A Cursor transcript opens with a
+  // bare message: a role and no type. It carries no id and no cwd, so those
+  // two are read off where the file sits.
+  const bareMessage = !!meta && typeof meta === 'object' && meta.type === undefined
+    && (meta.role === 'user' || meta.role === 'assistant') && !!meta.message && typeof meta.message === 'object';
+  const runner: 'claude-code' | 'codex' | 'cursor' | 'dsh' | 'pi' = meta?.type === 'session_meta' ? 'codex'
+    : (meta?.type === 'session' && typeof meta.id === 'string') ? (typeof meta.timestamp === 'string' ? 'pi' : 'dsh')
+    : bareMessage ? 'cursor' : 'claude-code';
+  const collector = runner === 'codex' ? new CodexSessionCollector() : runner === 'dsh' ? new DshSessionCollector() : runner === 'pi' ? new PiSessionCollector()
+    : runner === 'cursor' ? new CursorSessionCollector(await cursorOriginAt(file)) : new ClaudeSessionCollector();
+  // opened only now: a line stream that waits behind another await drops what it read meanwhile
+  const lines: Iterable<string> | AsyncIterable<string> = decoded
+    ?? createInterface({ input: createReadStream(file, { encoding: 'utf8', highWaterMark: 1 << 20 }) });
   for await (const line of lines) collector.feedLine(line);
   const s = collector.finish();
   if (!s) return null;
@@ -450,6 +461,57 @@ const metaLine = (body: string, key: string): string | undefined => {
   const m = new RegExp(`^${key}:\\s*(.+)$`, 'm').exec(body);
   return m ? m[1].trim() : undefined;
 };
+
+// The workspace a Cursor project folder stands for. The folder says so itself
+// in `.workspace-trusted` once the workspace was trusted. Without that, its
+// name is the workspace path with every non-alphanumeric character turned into
+// `-`: not reversible on paper, but checkable against the directories that
+// exist — and only an answer that is the single match counts. Remembered per
+// folder; a transcript whose folder answers neither falls back on the paths
+// its own tool calls named (the collector does that).
+const cursorCwdMemo = new Map<string, Promise<string>>();
+const SLUG_WALK_LIMIT = 4000;
+async function decodeCursorSlug(slug: string): Promise<string> {
+  if (path.sep !== '/') return '';
+  const want = cursorSlugOf(slug);
+  if (!want) return '';
+  const found: string[] = [];
+  let budget = SLUG_WALK_LIMIT;
+  const visit = async (dir: string, rest: string): Promise<void> => {
+    if (found.length > 1 || budget-- <= 0) return;
+    let entries;
+    try { entries = await fsp.readdir(dir, { withFileTypes: true }); } catch { return; }
+    for (const ent of entries) {
+      if (!ent.isDirectory() && !ent.isSymbolicLink()) continue;
+      const enc = cursorSlugOf(ent.name);
+      if (!enc) continue;
+      const next = path.join(dir, ent.name);
+      if (rest === enc) {
+        try { if ((await fsp.stat(next)).isDirectory()) found.push(next); } catch { /* dangling link */ }
+      } else if (rest.startsWith(`${enc}-`)) await visit(next, rest.slice(enc.length + 1));
+    }
+  };
+  await visit('/', want);
+  return found.length === 1 && budget > 0 ? found[0] : '';
+}
+function cursorProjectCwd(file: string): Promise<string> {
+  const trust = cursorTrustFile(file);
+  const slug = cursorOriginOf(file).projectSlug;
+  if (!trust || !slug) return Promise.resolve('');
+  let p = cursorCwdMemo.get(trust);
+  if (!p) {
+    p = (async () => {
+      try { const w = cursorTrustedWorkspace(await fsp.readFile(trust, 'utf8')); if (w) return w; } catch { /* never trusted */ }
+      return decodeCursorSlug(slug);
+    })();
+    cursorCwdMemo.set(trust, p);
+  }
+  return p;
+}
+async function cursorOriginAt(file: string): Promise<ConstructorParameters<typeof CursorSessionCollector>[0]> {
+  const cwd = await cursorProjectCwd(file);
+  return { ...cursorOriginOf(file), ...(cwd ? { cwd } : {}) };
+}
 
 // the working directory a Claude Code project directory stands for: read off
 // one of its session files (every record carries cwd), remembered per directory
@@ -1615,7 +1677,7 @@ async function memoriesJson(): Promise<MemoryFileJson[]> {
 const CLI_VERSION = '0.5.3';
 const MCP_TOOLS = [
   { name: 'why_check', description: 'Cheap first question before editing a file: does this artifact have any history in local agent sessions? One line; history true/false.', inputSchema: { type: 'object', properties: { path: { type: 'string', description: 'file path (absolute or relative to cwd), URL, or arxiv:<id>' } }, required: ['path'] } },
-  { name: 'why_file', description: 'The turns across local Claude Code, Codex, DeepSeek Harness, Pi and Weft sessions that touched a file, URL or paper: when, what changed (Δ, observed), what was asked, what the answer said about it (≈, a candidate explanation, not a verified reason). Each hit carries a deep link.', inputSchema: { type: 'object', properties: { path: { type: 'string' }, include_read: { type: 'boolean', description: 'also list turns that only read it (default false)' }, limit: { type: 'number', description: 'max hits (default 10)' } }, required: ['path'] } },
+  { name: 'why_file', description: 'The turns across local Claude Code, Codex, Cursor, DeepSeek Harness, Pi and Weft sessions that touched a file, URL or paper: when, what changed (Δ, observed), what was asked, what the answer said about it (≈, a candidate explanation, not a verified reason). Each hit carries a deep link.', inputSchema: { type: 'object', properties: { path: { type: 'string' }, include_read: { type: 'boolean', description: 'also list turns that only read it (default false)' }, limit: { type: 'number', description: 'max hits (default 10)' } }, required: ['path'] } },
   { name: 'find', description: 'Where these exact words were asked (Q), answered (A) or attached (M) across local sessions, canvases and the memories Claude Code and Codex keep for themselves. Exact, case-insensitive match; every hit is a verbatim snippet with a pointer. When no turn says a phrase of several words, the turns that say every one of its words are listed instead, marked as such.', inputSchema: { type: 'object', properties: { phrase: { type: 'string' }, in: { type: 'string', enum: ['q', 'a', 'm', 'all'] }, limit: { type: 'number' } }, required: ['phrase'] } },
   { name: 'recall_turn', description: 'One turn in full — the question, the answer, the tool calls with their diffs — by session id (or prefix) and turn number as shown by why_file.', inputSchema: { type: 'object', properties: { session: { type: 'string' }, turn: { type: 'number' } }, required: ['session', 'turn'] } },
 ];

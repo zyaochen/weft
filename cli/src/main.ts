@@ -398,7 +398,7 @@ const USAGE = `Weft — the why layer
 
   weft serve [--port N] [--no-open]          open the canvas app in the browser (local server on 127.0.0.1, default port ${DEFAULT_PORT})
   weft open <session-id | weft://link> [--port N]
-                                                   open a Claude Code / Codex / Pi session (or a why hit) in the canvas; starts the server in the background if needed
+                                                   open a Claude Code / Codex / Cursor / Pi session (or a why hit) in the canvas; starts the server in the background if needed
   weft stop                                  stop the background server weft open started
   weft graph <command> [options]            native graph / workspace file exchange; graph --help (no index or history access)
   weft index [--full] [--canvas <dir>]       build or refresh the index (--canvas: also read canvas backups in <dir>, remembered)
