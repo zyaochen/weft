@@ -25,12 +25,12 @@ Atlas does not replace an agent's own compact command. It adds a finer-grained, 
 | Where | What you can do | Source folders it can read |
 |---|---|---|
 | **Desktop app** | Full feature set | Any folder authorized through the system picker (**Add directory**) |
-| **Browser page** opened by `weft serve` | Read-only mirror; no desktop actions | Only the three built-in runner locations: `~/.claude/projects`, `~/.codex/sessions`, `~/.pi/agent/sessions` |
+| **Browser page** opened by `weft serve` | Read-only mirror; no desktop actions | Only the four built-in runner locations: `~/.claude/projects`, `~/.codex/sessions`, `~/.pi/agent/sessions`, `~/.cursor/projects` |
 | **[DeepSeek Harness plugin](./deepseek-harness)** | Canvas embedded in the Harness web UI | Sessions on the Harness host, per Harness's configuration |
 
 System file pickers, desktop-app links, and terminal launching below describe the desktop app; see the plugin manual for opening and continuing sessions inside Harness.
 
-In the browser, the local Weft server reads session files only from the three built-in locations, and **Add directory** is not available. The entries are **Or open your agent conversations as graphs** on the start page and **All canvases & sessions…** in the canvas menu (top left). To open the current session from the agent: `weft setup skill --apply` installs `/weft` for Claude Code and `$weft` for Codex; without the desktop app they run `weft open <session id>`, which starts the server in the background when needed (`weft stop` ends it), and the canvas follows the session while the page stays open.
+In the browser, the local Weft server reads session files only from the four built-in locations, and **Add directory** is not available. The entries are **Or open your agent conversations as graphs** on the start page and **All canvases & sessions…** in the canvas menu (top left). To open the current session from the agent: `weft setup skill --apply` installs `/weft` for Claude Code and `$weft` for Codex; without the desktop app they run `weft open <session id>`, which starts the server in the background when needed (`weft stop` ends it), and the canvas follows the session while the page stays open.
 
 ## The source agent keeps working; the mirror is yours to curate
 
@@ -60,7 +60,9 @@ From the welcome screen, choose **Agent conversations**. From a canvas, open **S
 
 Atlas lists only files whose runner format it can identify. It does not guess from filenames.
 
-**Sub-threads** are threads an agent spawned rather than conversations you held: Codex child threads and Claude Code subagent files. They are hidden by default; the toggle reveals them, and each can still open as its own mirror. When you open the parent session, its subagents come along: each run becomes a branch node beside the turn that launched it (the task as the question, the agent's report as the answer, its own file footprint attached), and the next turn continues the main column. Pi's subagent extension keeps no child files; its runs are read from the parent's tool result and branch the same way.
+**Sub-threads** are threads an agent spawned rather than conversations you held: Codex child threads, Claude Code subagent files and Cursor subagent transcripts. They are hidden by default; the toggle reveals them, and each can still open as its own mirror. When you open the parent session, its subagents come along: each run becomes a branch node beside the turn that launched it (the task as the question, the agent's report as the answer, its own file footprint attached), and the next turn continues the main column. Pi's subagent extension keeps no child files; its runs are read from the parent's tool result and branch the same way. A Cursor subagent transcript is paired with the call whose prompt it opens with, or, when none matches, with the last turn that started before it.
+
+A Cursor agent transcript names neither itself nor its workspace: the session id is the file name, and the workspace comes from the project folder's `.workspace-trusted` file, else from a path the transcript touched; a transcript with neither is listed without a project folder. It records tool calls without results, so a card shows what was called, not what came back.
 
 ## Open a session as a graph mirror
 
@@ -90,7 +92,7 @@ Hover over the right side of a card to reveal these actions:
 | **Re-mirror** | Rebuild from the source session and discard edits on this mirror; confirmation is required |
 | **Mount onto a canvas** | Attach the session to a canvas main-line tail and register it as an appendable chapter |
 | **Open in app** | Activate the matching app; when direct positioning is unavailable, copy the session id for search |
-| **Open in terminal** | Run a whitelisted resume command in the selected terminal |
+| **Open in terminal** | Run a whitelisted resume command in the selected terminal; not offered for Cursor transcripts, which have no resume-by-id command here |
 
 Opening in an app or terminal returns to the source session. It does not write Weft edits back to the agent.
 

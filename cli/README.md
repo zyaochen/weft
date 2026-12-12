@@ -5,13 +5,13 @@ Weft on your machine: the canvas app, the Skill that lets local agents edit it, 
 ```bash
 npm install -g weft-canvas     # provides the `weft` command
 weft serve                     # open the canvas in the browser
-weft open <session-id>         # open one Claude Code / Codex session on the canvas
+weft open <session-id>         # open one Claude Code / Codex / Cursor session on the canvas
 weft why src/lib/api.ts        # the conversations that shaped a file
 ```
 
 The command is `weft`.
 
-Indexes the agent sessions already on your machine (Claude Code, Codex, DeepSeek Harness, Pi) by the files each turn read, wrote or edited, and lists those turns: when, what changed, what was asked, what the answer said about the file. Every hit links back to the conversation.
+Indexes the agent sessions already on your machine (Claude Code, Codex, Cursor, DeepSeek Harness, Pi) by the files each turn read, wrote or edited, and lists those turns: when, what changed, what was asked, what the answer said about the file. Every hit links back to the conversation.
 
 - Facts come straight off tool calls, never from free text or a model.
 - Session files are read, never written. The index lives in `~/.weft` (0700/0600) and can be deleted with `weft purge`.
@@ -44,7 +44,7 @@ weft graph <command>               # native graph, workspace and live canvas com
 
 ## Open your agent sessions
 
-The canvas lists the Claude Code, Codex and Pi sessions on this machine: **Or open your agent conversations as graphs** on the start page, or **All canvases & sessions…** in the canvas menu. Opened sessions keep growing on the canvas while the page is open. `weft open <session-id>` opens one directly (a `weft://open?…` link from `weft why` works too); with no server running it starts one in the background, logging to `~/.weft/serve.log`, and `weft stop` ends it. `weft setup skill --apply` also installs `/weft` for Claude Code (`~/.claude/commands/weft.md`) and `$weft` for Codex (`~/.codex/skills/weft/SKILL.md`), the same files the desktop app installs: typed in a session, they open that session on the canvas.
+The canvas lists the Claude Code, Codex, Cursor and Pi sessions on this machine: **Or open your agent conversations as graphs** on the start page, or **All canvases & sessions…** in the canvas menu. Opened sessions keep growing on the canvas while the page is open. `weft open <session-id>` opens one directly (a `weft://open?…` link from `weft why` works too); with no server running it starts one in the background, logging to `~/.weft/serve.log`, and `weft stop` ends it. `weft setup skill --apply` also installs `/weft` for Claude Code (`~/.claude/commands/weft.md`) and `$weft` for Codex (`~/.codex/skills/weft/SKILL.md`), the same files the desktop app installs: typed in a session, they open that session on the canvas.
 
 ## Let the agent edit the canvas
 

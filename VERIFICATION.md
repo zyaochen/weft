@@ -28,8 +28,8 @@ evidence; the counts below are what those runs printed.
 |---|---|
 | `npm run build` (typecheck + production build) | Pass |
 | `npm run lint` | Pass |
-| `npm --prefix cli test` | Pass: 101/101 |
-| `npm run test:layout` · `test:json-canvas` · `test:live-log` · `test:subagents` | Pass |
+| `npm --prefix cli test` | Pass: 109/109 |
+| `npm run test:layout` · `test:json-canvas` · `test:live-log` · `test:subagents` · `test:cursor` | Pass |
 | `npm run website:build` then `npm run website:check` | Pass |
 
 ## Acceptance scripts
@@ -47,7 +47,7 @@ are synthetic unless the row says otherwise.
 | `verify-context-visible.mjs` | The follow-up preview equals, message for message, what the page sends and what the proxy forwards; each answer version keeps its request; rows changed since are marked; drag-to-reconnect refuses cycles; insert and delete a middle step | Pass: 35/35 |
 | `verify-replay-plan.mjs` | One-click replay runs stale nodes in dependency order, skips nodes whose input did not change, stops below a failed node and retries it | Pass: 13/13 |
 | `verify-tool-outputs.mjs` | Earlier tool outputs stay out of a follow-up by default; the attachments panel marks them and brings one back on click; large requests show a warning | Pass: 9/9 |
-| `verify-local-atlas.mjs` | `weft setup skill` installs `/weft` and `$weft`; `weft open` starts a background server and opens a Claude Code session; a turn appended to the session file reaches the canvas; `weft stop` ends the server | Pass: 17/17 |
+| `verify-local-atlas.mjs` | `weft setup skill` installs `/weft` and `$weft`; `weft open` starts a background server and opens a Claude Code session; a turn appended to the session file reaches the canvas; a Cursor transcript is listed and opens by its file name; `weft stop` ends the server | Pass: 19/19 |
 | `verify-canvas-bridge.mjs` | Live canvas bridge: token file mode, unauthorized and foreign-origin rejection, branch and reference edits, idempotent replay, revision conflict, undo, writeback, off after reload | Pass: 27/27 |
 | `verify-multi-agent.mjs` | Two hosts edit one canvas from the same revision: exactly one wins, the other gets `REVISION_CONFLICT`; sibling branches stay blind; stale downstream answers are queued | Pass: 16/16 |
 | `verify-workspace-cli.mjs` | Public workspace CLI, graph-only and unified entries, size and shape limits | Pass: 308/308 |

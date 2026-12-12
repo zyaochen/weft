@@ -96,7 +96,7 @@ codex plugin add weft@weft
 ### 4. Agent 遵循同一条规则
 
 - **Agent 节点**：在模型菜单里选 Codex 或 Claude Code；Agent 在画布目录里工作，节点记下它改了哪些文件。
-- **会话即图**：本机的 Claude Code、Codex、DeepSeek Harness 和 Pi 会话打开成持续跟随的镜像，可以修剪、分支、凝练；原会话文件不会被改写。在 Claude Code 里输入 `/weft`（Codex 里是 `$weft`）打开当前会话。
+- **会话即图**：本机的 Claude Code、Codex、Cursor、DeepSeek Harness 和 Pi 会话打开成持续跟随的镜像，可以修剪、分支、凝练；原会话文件不会被改写。在 Claude Code 里输入 `/weft`（Codex 里是 `$weft`）打开当前会话。
 - **终端 Agent 改画布**：`weft setup skill --apply` 安装 Skill；在右下角宿主交接面板勾选**允许本机 Agent 编辑此画布**。多个 Agent 同时写时，后写的拿到 `REVISION_CONFLICT` 并重新读取，不会互相覆盖。
 - **Why 层**：`weft why src/lib/api.ts` 列出改过这个文件的轮次；`weft mcp` 以只读 MCP 服务提供同样的查询。
 
@@ -125,7 +125,8 @@ codex plugin add weft@weft
 - 画布和回执存在你使用的那个浏览器配置里，没有同步也没有账号。用**导出备份（.json）**做备份。
 - [Releases](https://github.com/zyaochen/weft/releases) 上的桌面安装包未签名。macOS 版只有 ad-hoc 签名、没有公证：第一次打开会被拦下，要到「系统设置 → 隐私与安全性 → 仍要打开」放行；应用内更新可能装不上，新版本请从 Releases 下载。Windows 的 SmartScreen 会提示一次（更多信息 → 仍要运行）。
 - 宿主交接面板目前只有中文；界面其余部分中英双语。
-- 会话镜像按观察到的磁盘格式读取 Claude Code、Codex、DeepSeek Harness 和 Pi；这些工具改格式后，镜像可能失效，直到读取器跟上。
+- 会话镜像按观察到的磁盘格式读取 Claude Code、Codex、Cursor、DeepSeek Harness 和 Pi；这些工具改格式后，镜像可能失效，直到读取器跟上。
+- Cursor 的 agent 记录只有工具调用、没有调用结果，也没有逐条消息的时间：失败的调用和成功的调用读起来一样，时间取自客户端在每个问题上盖的分钟级时间戳，删除文件不计入改动，对话地图也不能把这份记录在终端里续上。
 - 不需要模型的浏览器验收脚本在 macOS 上手动跑，并在 CI 里每晚在 Linux 上跑；Windows 没有覆盖。跑了什么、不能说明什么，见 [VERIFICATION_ZH.md](VERIFICATION_ZH.md)。
 
 ## 常见问题
