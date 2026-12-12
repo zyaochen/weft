@@ -218,7 +218,7 @@ To pull a specific earlier tool output back in anyway, open the node's **Attachm
 If you're already running Claude Code or Codex in a terminal, it can edit this canvas directly — no copy-paste:
 
 1. Install the Weft Skill into your project: install the CLI as above, then in the project run `weft setup skill --apply`. From a checkout you can also `npm run host:build`, then `node scripts/install-skill.mjs --project /your/project --hosts claude codex --apply`.
-2. On the canvas, click **Host handoff** in the lower right and tick **Allow local agents to edit this canvas**. A green dot appears beside the button.
+2. On the canvas, click **Host handoff** in the lower right and tick **Let local agents edit this canvas**. A green dot appears beside the button.
 3. Tell the agent what to do in plain language. The measured ask was "On the postmortem canvas, branch from the root question with 'if we could change only one thing, what matters most?', wire the evidence node in as a reference, and answer it".
 
 The agent reads the canvas, branches, wires the reference, answers, and writes the answer back to the node. New nodes auto-layout along the wire direction; every change surfaces a notification and **Undo** rolls it back. The panel lists recent agent requests.

@@ -34,6 +34,11 @@ carry separate version numbers; CLI releases are tagged `cli-v<version>`.
 
 ### Changed
 
+- The host handoff panel follows the interface language. Its copy, and the
+  save and project-switch errors (`SYNC_CONFLICT: …`, "Save failed"), were
+  Chinese only; they are now in both dictionaries. Error codes are unchanged.
+  A status line already on screen keeps the language it was written in until
+  the next action replaces it.
 - The plugin runs its MCP server from the CLI bundle it carries
   (`plugins/weft/server/weft.mjs`, about 0.3 MB) instead of
   `npx weft-canvas@<version> mcp`, so it needs no npm download and no

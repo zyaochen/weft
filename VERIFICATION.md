@@ -51,7 +51,7 @@ are synthetic unless the row says otherwise.
 | `verify-canvas-bridge.mjs` | Live canvas bridge: token file mode, unauthorized and foreign-origin rejection, branch and reference edits, idempotent replay, revision conflict, undo, writeback, off after reload | Pass: 27/27 |
 | `verify-multi-agent.mjs` | Two hosts edit one canvas from the same revision: exactly one wins, the other gets `REVISION_CONFLICT`; sibling branches stay blind; stale downstream answers are queued | Pass: 16/16 |
 | `verify-workspace-cli.mjs` | Public workspace CLI, graph-only and unified entries, size and shape limits | Pass: 308/308 |
-| `verify-workspace-ui.mjs` | Workspace round trip in the built UI: reload, duplicate import, conflict rejection, cross-tab saves | Pass: 36/36 |
+| `verify-workspace-ui.mjs` | Workspace round trip in the built UI: reload, duplicate import, conflict rejection, cross-tab saves; under English the panel carries no Chinese copy | Pass: 38/38 |
 | `verify-hydration-ui.mjs` | Project hydration with delayed reads and injected IndexedDB read failures; stored data is never replaced by an empty project | Pass: 13/13 |
 
 `verify-hydration-ui.mjs` passing means the data-protection checks passed, not
