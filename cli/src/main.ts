@@ -30,7 +30,7 @@ const {
   resolveQuery,
   hitsFor,
   renderWhy,
-  findHits,
+  findWithWords,
   memoriesJson,
   suggestJson,
   topicsJson,
@@ -643,7 +643,8 @@ async function main(argv: string[]): Promise<void> {
     const facts = flag('no-refresh') ? await loadFacts() : await ensureFresh();
     if (!facts.builtAt) { console.error('no index yet — run: weft index'); process.exit(1); }
     const scope = value('in') === 'q' ? 'q' : value('in') === 'a' ? 'a' : value('in') === 'm' ? 'm' : 'all';
-    console.log(renderFind(facts, args[0], await findHits(facts, args[0], scope), Number(value('limit') ?? 10) || 10, flag('json')));
+    const found = await findWithWords(facts, args[0], scope);
+    console.log(renderFind(facts, args[0], found.hits, Number(value('limit') ?? 10) || 10, flag('json'), found.near));
     return;
   }
   if (cmd === 'recall') {
