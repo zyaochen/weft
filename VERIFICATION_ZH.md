@@ -24,8 +24,8 @@
 |---|---|
 | `npm run build`（类型检查 + 生产构建） | 通过 |
 | `npm run lint` | 通过 |
-| `npm --prefix cli test` | 通过：95/95 |
-| `npm run test:layout` · `test:live-log` · `test:subagents` | 通过 |
+| `npm --prefix cli test` | 通过：101/101 |
+| `npm run test:layout` · `test:json-canvas` · `test:live-log` · `test:subagents` | 通过 |
 | `npm run website:build` 后 `npm run website:check` | 通过 |
 
 ## 验收脚本

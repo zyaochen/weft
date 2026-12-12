@@ -28,8 +28,8 @@ evidence; the counts below are what those runs printed.
 |---|---|
 | `npm run build` (typecheck + production build) | Pass |
 | `npm run lint` | Pass |
-| `npm --prefix cli test` | Pass: 95/95 |
-| `npm run test:layout` · `test:live-log` · `test:subagents` | Pass |
+| `npm --prefix cli test` | Pass: 101/101 |
+| `npm run test:layout` · `test:json-canvas` · `test:live-log` · `test:subagents` | Pass |
 | `npm run website:build` then `npm run website:check` | Pass |
 
 ## Acceptance scripts

@@ -4,6 +4,7 @@ import { getModelsOnce, reconcileModelId } from './use-models';
 import { useProjects, projectStorageKey, adoptImportedProject } from '../store/projects';
 import { detectFormat, listConversations, type ImportableConversation } from './import-chat';
 import { isParadigmFile } from './paradigm';
+import { buildJsonCanvas } from './json-canvas';
 import { getContextPath } from './graph';
 import { countTokens } from '../utils';
 import { confirmDialog, toast } from './ui-store';
@@ -248,6 +249,19 @@ export function exportEventLogCsv(): void {
   const csv = ['t,op,id,detail', ...rows].join('\n');
   downloadFile(`${sanitizeFilename(activeProjectName())}.events.csv`, csv, 'text/csv');
   toast('success', fmt(t('toast.exported'), { name: activeProjectName() }));
+}
+
+/** The canvas as one JSON Canvas 1.0 file (see json-canvas.ts for what each node becomes). */
+export async function exportActiveJsonCanvas(): Promise<void> {
+  const { nodes, edges } = useStore.getState();
+  if (nodes.length === 0) return;
+  // exit gate, as for a backup: an exported file travels
+  const { confirmIfSensitive } = await import('./sensitive-scan');
+  if (!await confirmIfSensitive(nodes)) return;
+  const name = activeProjectName();
+  const canvas = buildJsonCanvas(nodes, edges, t('export.attachmentsLabel'));
+  downloadFile(`${sanitizeFilename(name)}.canvas`, JSON.stringify(canvas, null, '\t'), 'application/json');
+  toast('success', fmt(t('toast.exported'), { name }));
 }
 
 // ─── Markdown export ────────────────────────────────────────────
