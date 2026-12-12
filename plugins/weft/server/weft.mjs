@@ -373,6 +373,7 @@ function sessionToEvents(s) {
         ...change ? { change } : {}
       };
       out.push(called);
+      if (tool.noResult) return;
       const done = {
         id: `${callId}/result`,
         kind: "tool.completed",
@@ -1002,7 +1003,9 @@ function toolAttachments(turn) {
     name: `tool: ${tool.name}${tool.truncated ? " (truncated)" : ""}`,
     type: "text/plain",
     size: tool.call.length + tool.result.length,
-    content: `[call] ${tool.call}
+    // a runner that logs no results gets no empty [result] section: the reader
+    // (and a model the node is sent to) should not take silence for an answer
+    content: tool.noResult ? `[call] ${tool.call}` : `[call] ${tool.call}
 [result]
 ${tool.result}`,
     ...tool.paths?.length ? { paths: tool.paths } : {},
@@ -1093,13 +1096,13 @@ var init_shared = __esm({
     init_utils();
     init_turn_insight();
     TOOL_OPS = [
-      [/^(Read|NotebookRead|read_file|view_image)$/i, "read"],
+      [/^(Read|ReadFile|NotebookRead|read_file|view_image)$/i, "read"],
       [/^(Write|write_file)$/i, "write"],
-      [/^(Edit|MultiEdit|NotebookEdit|apply_patch)$/i, "edit"],
+      [/^(Edit|MultiEdit|NotebookEdit|StrReplace|apply_patch|ApplyPatch)$/i, "edit"],
       [/^(Bash|BashOutput|Shell|exec_command|local_shell|write_stdin)$/i, "run"],
-      [/^(Grep|Glob|LS|Search|WebSearch|web_search)$/i, "search"],
+      [/^(Grep|Glob|LS|Search|rg|WebSearch|web_search)$/i, "search"],
       [/^(WebFetch|Fetch)$/i, "fetch"],
-      [/^(Task|Agent)$/i, "agent"]
+      [/^(Task|Agent|Subagent)$/i, "agent"]
     ];
     TOOL_CALL_LIMIT = 800;
     ARTIFACT_CALL_LIMIT = 32e3;
@@ -1948,6 +1951,270 @@ ${text3}` : text3;
   }
 });
 
+// src/lib/adapters/cursor-origin.ts
+function isCursorMessage(l) {
+  if (!l || typeof l !== "object") return false;
+  const o = l;
+  return o.type === void 0 && (o.role === "user" || o.role === "assistant") && !!o.message && typeof o.message === "object";
+}
+function cursorOriginOf(file) {
+  const seg = segmentsOf(file);
+  const name = seg[seg.length - 1] ?? "";
+  if (!name.endsWith(".jsonl")) return {};
+  const out = { sessionId: name.slice(0, -".jsonl".length) };
+  const at = seg.lastIndexOf("agent-transcripts");
+  if (at > 0) out.projectSlug = seg[at - 1];
+  if (seg[seg.length - 2] === "subagents" && seg.length - 3 > at) {
+    out.subagent = true;
+    out.parentSessionId = seg[seg.length - 3];
+  }
+  return out;
+}
+function cursorTrustFile(file) {
+  const norm = file.replace(/\\/g, "/");
+  const at = norm.lastIndexOf("/agent-transcripts/");
+  return at > 0 ? `${norm.slice(0, at)}/.workspace-trusted` : null;
+}
+function cursorTrustedWorkspace(text3) {
+  try {
+    const o = JSON.parse(text3);
+    return typeof o.workspacePath === "string" && o.workspacePath ? o.workspacePath : null;
+  } catch {
+    return null;
+  }
+}
+function cursorWorkspaceFromPaths(slug, paths) {
+  const want = cursorSlugOf(slug);
+  if (!want) return null;
+  for (const raw of paths) {
+    const p = raw.replace(/\\/g, "/");
+    if (!p.startsWith("/")) continue;
+    for (let cut = p.indexOf("/", 1); ; cut = p.indexOf("/", cut + 1)) {
+      const prefix = cut < 0 ? p : p.slice(0, cut);
+      const got = cursorSlugOf(prefix);
+      if (got === want) return prefix;
+      if (cut < 0 || got.length > want.length) break;
+    }
+  }
+  return null;
+}
+function stampToIso(stamp) {
+  const m = /([A-Z][a-z]{2})[a-z]* (\d{1,2}), (\d{4}), (\d{1,2}):(\d{2})\s*([AP]M)\s*\(UTC(?:([+-])(\d{1,2})(?::(\d{2}))?)?\)/.exec(stamp);
+  if (!m) return void 0;
+  const month = MONTHS.indexOf(m[1]);
+  if (month < 0) return void 0;
+  const hour = Number(m[4]) % 12 + (m[6] === "PM" ? 12 : 0);
+  const offset = (m[7] === "-" ? -1 : 1) * (Number(m[8] ?? 0) * 60 + Number(m[9] ?? 0));
+  const ms = Date.UTC(Number(m[3]), month, Number(m[2]), hour, Number(m[5])) - offset * 6e4;
+  return Number.isFinite(ms) ? new Date(ms).toISOString() : void 0;
+}
+function cursorQuestionOf(text3) {
+  const stamp = /<timestamp>([\s\S]*?)<\/timestamp>/.exec(text3);
+  const at = stamp ? stampToIso(stamp[1]) : void 0;
+  const query = /<user_query>([\s\S]*)<\/user_query>/.exec(text3);
+  const question = (query ? query[1] : text3.replace(/<([a-z_]+)>[\s\S]*?<\/\1>/g, "").replace(/^\[Image\]\s*$/gm, "")).trim();
+  return { question: question === INTERRUPTED ? "" : question, ...at ? { at } : {} };
+}
+var segmentsOf, cursorSlugOf, INTERRUPTED, MONTHS;
+var init_cursor_origin = __esm({
+  "src/lib/adapters/cursor-origin.ts"() {
+    init_define_import_meta_env();
+    segmentsOf = (file) => file.replace(/\\/g, "/").split("/").filter(Boolean);
+    cursorSlugOf = (p) => p.replace(/[^A-Za-z0-9]/g, "-").replace(/-+/g, "-").replace(/^-|-$/g, "");
+    INTERRUPTED = "Your previous response was interrupted. Continue from where you left off.";
+    MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+  }
+});
+
+// src/lib/adapters/cursor-session.ts
+function patchPaths2(patch) {
+  const out = [];
+  for (const m of patch.matchAll(/^\*\*\* (?:Add|Update|Delete) File: (.+)$/gm)) out.push(m[1].trim());
+  return out;
+}
+function toolOf(name, input, seen) {
+  const op = toolOpOf(name);
+  const base = { name, result: "", op, noResult: true };
+  if (typeof input === "string") {
+    const paths2 = op === "edit" ? patchPaths2(input) : [];
+    seen.push(...paths2);
+    const c2 = clipText(input, op === "edit" ? ARTIFACT_CALL_LIMIT : TOOL_CALL_LIMIT);
+    return { ...base, call: c2.text, truncated: c2.truncated, ...paths2.length ? { paths: paths2 } : {} };
+  }
+  const i = input && typeof input === "object" ? input : {};
+  for (const p of [i.path, i.working_directory, i.target_directory]) if (typeof p === "string" && p) seen.push(p);
+  const paths = (op === "read" || op === "write" || op === "edit") && typeof i.path === "string" && i.path ? [i.path] : [];
+  const scope = toolScope(input);
+  const c = op === "write" && typeof i.contents === "string" ? clipText(`${i.path ?? ""}
+
+${i.contents}`, ARTIFACT_CALL_LIMIT) : op === "edit" && typeof i.new_string === "string" ? clipText(`${i.path ?? ""}${i.replace_all ? " (replace all)" : ""}
+--- old
+${i.old_string ?? ""}
++++ new
+${i.new_string}`, ARTIFACT_CALL_LIMIT) : op === "run" && typeof i.command === "string" ? clipText(i.command, TOOL_CALL_LIMIT) : clipText(JSON.stringify(input ?? {}), TOOL_CALL_LIMIT);
+  return {
+    ...base,
+    call: c.text,
+    truncated: c.truncated,
+    ...paths.length ? { paths } : {},
+    ...op === "fetch" && scope.url ? { url: scope.url } : {},
+    ...op === "read" && scope.locator ? { locator: scope.locator } : {}
+  };
+}
+function tagOf(s) {
+  let h = 5381;
+  for (let i = 0; i < s.length; i++) h = (h << 5) + h + s.charCodeAt(i) | 0;
+  return (h >>> 0).toString(36);
+}
+function buildGraphFromTurns5(turns, sessionId, cwd) {
+  const origin = cwd ? { cwd } : {};
+  const nodes = [];
+  const edges = [];
+  let prev = null;
+  for (const turn of turns) {
+    const node = makeNode(turn.question || "(tool-only turn)", turn.response, prev === null);
+    node.data.importSource = { runner: "cursor", sessionId, itemIds: turn.itemIds, ...origin };
+    node.data.source = { question: node.data.question, response: node.data.response };
+    node.data.attachments = toolAttachments(turn);
+    seedPlaque(node);
+    nodes.push(node);
+    if (prev) edges.push({ id: generateId(), source: prev.id, target: node.id, type: "smoothstep" });
+    attachSubagentBranches(node, turn, nodes, edges, "cursor", sessionId, cwd);
+    prev = node;
+  }
+  return { nodes: autoLayout(nodes, edges), edges };
+}
+var textOf2, CursorSessionCollector;
+var init_cursor_session = __esm({
+  "src/lib/adapters/cursor-session.ts"() {
+    init_define_import_meta_env();
+    init_import_chat();
+    init_layout();
+    init_utils();
+    init_cursor_origin();
+    init_shared();
+    init_cursor_origin();
+    textOf2 = (content) => {
+      if (typeof content === "string") return content;
+      if (!Array.isArray(content)) return "";
+      return content.filter((b) => b && b.type === "text" && typeof b.text === "string").map((b) => b.text).join("\n");
+    };
+    CursorSessionCollector = class {
+      turns = [];
+      current = null;
+      sessionId = null;
+      cwd;
+      firstQuestion = null;
+      lineNo = 0;
+      /** the first record decides: a file that does not open with a message line is someone else's */
+      state = "unseen";
+      origin;
+      constructor(origin = {}) {
+        this.origin = origin;
+        this.cwd = origin.cwd ?? null;
+      }
+      feedLine(raw) {
+        this.lineNo++;
+        const t = raw.trim();
+        if (!t || this.state === "foreign") return;
+        let l = null;
+        try {
+          l = JSON.parse(t);
+        } catch {
+        }
+        const isMessage = isCursorMessage(l);
+        if (this.state === "unseen") {
+          if (!isMessage) {
+            this.state = "foreign";
+            return;
+          }
+          this.state = "cursor";
+          this.sessionId = this.origin.sessionId ?? `cursor-${tagOf(t)}`;
+        }
+        if (isMessage && l) this.feed(l);
+      }
+      flush() {
+        const c = this.current;
+        if (c && (c.question || c.response || c.tools.length)) this.turns.push(c);
+        this.current = null;
+      }
+      feed(l) {
+        const id2 = `${this.sessionId}-L${this.lineNo}`;
+        const content = l.message?.content;
+        if (l.role === "user") {
+          const { question, at } = cursorQuestionOf(textOf2(content));
+          if (!question) {
+            if (this.current) this.current.itemIds.push(id2);
+            return;
+          }
+          this.flush();
+          if (!this.firstQuestion) this.firstQuestion = question.split("\n")[0].slice(0, 80);
+          this.current = { question, response: "", itemIds: [id2], tools: [], ...at ? { at } : {} };
+          return;
+        }
+        const cur = this.current ?? (this.current = { question: "", response: "", itemIds: [], tools: [] });
+        cur.itemIds.push(id2);
+        const text3 = textOf2(content).trim();
+        if (text3) cur.response = cur.response ? `${cur.response}
+
+${text3}` : text3;
+        if (!Array.isArray(content)) return;
+        content.forEach((b, k) => {
+          if (b?.type !== "tool_use" || typeof b.name !== "string") return;
+          const seen = [];
+          const tool = toolOf(b.name, b.input, seen);
+          cur.tools.push(tool);
+          if (!this.cwd && this.origin.projectSlug) this.cwd = cursorWorkspaceFromPaths(this.origin.projectSlug, seen);
+          if (tool.op === "agent" && b.input && typeof b.input === "object") {
+            const i = b.input;
+            const prompt = String(i.prompt ?? "");
+            (cur.subagents ??= []).push({
+              agent: String(i.subagent_type ?? "agent"),
+              task: String(i.description ?? prompt.split("\n")[0] ?? ""),
+              output: "",
+              itemIds: [`${id2}-t${k}`],
+              match: prompt,
+              ...cur.at ? { at: cur.at } : {}
+            });
+          }
+        });
+      }
+      finish() {
+        this.flush();
+        if (this.state !== "cursor" || !this.sessionId) return null;
+        const title = this.firstQuestion ?? `session ${this.sessionId.slice(0, 8)}`;
+        return {
+          sessionId: this.sessionId,
+          title,
+          turns: dropSelfCommandTurns(this.turns),
+          subagent: !!this.origin.subagent,
+          ...this.cwd ? { cwd: this.cwd } : {},
+          ...this.origin.parentSessionId ? { parentSessionId: this.origin.parentSessionId } : {}
+        };
+      }
+      toConversation() {
+        const s = this.finish();
+        if (!s || s.turns.length === 0) return null;
+        return {
+          title: s.title,
+          messageCount: s.turns.length,
+          source: "cursor",
+          sessionId: s.sessionId,
+          build: () => buildGraphFromTurns5(s.turns, s.sessionId, s.cwd),
+          adopt: (subs) => adoptSubagentSessions(s.turns, subs)
+        };
+      }
+      /** This file as a subagent's transcript, for its parent to adopt. */
+      toSubagentSession() {
+        const s = this.finish();
+        if (!s || s.turns.length === 0 || !s.subagent) return null;
+        const first = s.turns[0];
+        return { runner: "cursor", sessionId: s.sessionId, firstQuestion: first.question, turns: s.turns, ...s.cwd ? { cwd: s.cwd } : {}, ...first.at ? { at: first.at } : {} };
+      }
+    };
+  }
+});
+
 // src/lib/adapters/dsh-zstd.ts
 function scanZstdFrames(buf) {
   const frames = [];
@@ -2009,7 +2276,7 @@ var init_dsh_zstd = __esm({
 });
 
 // src/lib/events/manifests.ts
-var OBS_FULL2, OBS_PART2, UNKNOWN, CLAUDE_CODE_MANIFEST, CODEX_MANIFEST, WEFT_MANIFEST, PI_MANIFEST, DSH_MANIFEST, MANIFESTS;
+var OBS_FULL2, OBS_PART2, UNKNOWN, CLAUDE_CODE_MANIFEST, CODEX_MANIFEST, WEFT_MANIFEST, PI_MANIFEST, DSH_MANIFEST, CURSOR_MANIFEST, MANIFESTS;
 var init_manifests = __esm({
   "src/lib/events/manifests.ts"() {
     init_define_import_meta_env();
@@ -2099,9 +2366,28 @@ var init_manifests = __esm({
       contextSurface: OBS_PART2
       // request/context carries provider+model+window, never messages
     };
+    CURSOR_MANIFEST = {
+      runner: "cursor",
+      schema: "cursor-transcript/2026-12",
+      turns: OBS_FULL2,
+      // a user message carrying a question opens a turn; injected ones fold into the turn in progress
+      parenting: OBS_FULL2,
+      // a transcript is one line of messages; subagents are files of their own
+      messages: OBS_PART2,
+      // assistant text folds per turn; the client's wrappers around a question are dropped
+      toolPairing: UNKNOWN,
+      // calls are recorded, results are not: a failed call reads like one that landed
+      artifactTouch: OBS_PART2,
+      // `path` on read/write/edit and patch headers; deletions and shell commands are not projected
+      compaction: UNKNOWN,
+      // no boundary is written
+      contextSurface: UNKNOWN
+      // the log records messages, not requests
+    };
     MANIFESTS = {
       "claude-code": CLAUDE_CODE_MANIFEST,
       codex: CODEX_MANIFEST,
+      cursor: CURSOR_MANIFEST,
       dsh: DSH_MANIFEST,
       pi: PI_MANIFEST,
       weft: WEFT_MANIFEST
@@ -2578,7 +2864,7 @@ async function eventsOf(file, sourceId) {
     return { runner: "weft", nativeId: c.nativeId, title: c.title, events: c.events, texts: c.texts, manifest: MANIFESTS.weft };
   }
   let meta = {};
-  let lines;
+  let decoded = null;
   if (file.endsWith(".zstd")) {
     if (!zstdInflate) {
       zstdSkipped++;
@@ -2602,16 +2888,17 @@ async function eventsOf(file, sourceId) {
       meta = JSON.parse(arr[0] ?? "");
     } catch {
     }
-    lines = arr;
+    decoded = arr;
   } else {
     try {
       meta = JSON.parse(await firstLine(file));
     } catch {
     }
-    lines = createInterface({ input: createReadStream(file, { encoding: "utf8", highWaterMark: 1 << 20 }) });
   }
-  const runner = meta.type === "session_meta" ? "codex" : meta.type === "session" && typeof meta.id === "string" ? typeof meta.timestamp === "string" ? "pi" : "dsh" : "claude-code";
-  const collector = runner === "codex" ? new CodexSessionCollector() : runner === "dsh" ? new DshSessionCollector() : runner === "pi" ? new PiSessionCollector() : new ClaudeSessionCollector();
+  const bareMessage = !!meta && typeof meta === "object" && meta.type === void 0 && (meta.role === "user" || meta.role === "assistant") && !!meta.message && typeof meta.message === "object";
+  const runner = meta?.type === "session_meta" ? "codex" : meta?.type === "session" && typeof meta.id === "string" ? typeof meta.timestamp === "string" ? "pi" : "dsh" : bareMessage ? "cursor" : "claude-code";
+  const collector = runner === "codex" ? new CodexSessionCollector() : runner === "dsh" ? new DshSessionCollector() : runner === "pi" ? new PiSessionCollector() : runner === "cursor" ? new CursorSessionCollector(await cursorOriginAt(file)) : new ClaudeSessionCollector();
+  const lines = decoded ?? createInterface({ input: createReadStream(file, { encoding: "utf8", highWaterMark: 1 << 20 }) });
   for await (const line of lines) collector.feedLine(line);
   const s = collector.finish();
   if (!s) return null;
@@ -2728,6 +3015,58 @@ function sectionsOf(text3, level) {
   }
   if (cur) out.push({ heading: cur.heading, body: cur.body.join("\n").trim() });
   return out;
+}
+async function decodeCursorSlug(slug) {
+  if (path.sep !== "/") return "";
+  const want = cursorSlugOf(slug);
+  if (!want) return "";
+  const found = [];
+  let budget2 = SLUG_WALK_LIMIT;
+  const visit = async (dir, rest) => {
+    if (found.length > 1 || budget2-- <= 0) return;
+    let entries;
+    try {
+      entries = await fsp.readdir(dir, { withFileTypes: true });
+    } catch {
+      return;
+    }
+    for (const ent of entries) {
+      if (!ent.isDirectory() && !ent.isSymbolicLink()) continue;
+      const enc = cursorSlugOf(ent.name);
+      if (!enc) continue;
+      const next = path.join(dir, ent.name);
+      if (rest === enc) {
+        try {
+          if ((await fsp.stat(next)).isDirectory()) found.push(next);
+        } catch {
+        }
+      } else if (rest.startsWith(`${enc}-`)) await visit(next, rest.slice(enc.length + 1));
+    }
+  };
+  await visit("/", want);
+  return found.length === 1 && budget2 > 0 ? found[0] : "";
+}
+function cursorProjectCwd(file) {
+  const trust = cursorTrustFile(file);
+  const slug = cursorOriginOf(file).projectSlug;
+  if (!trust || !slug) return Promise.resolve("");
+  let p = cursorCwdMemo.get(trust);
+  if (!p) {
+    p = (async () => {
+      try {
+        const w = cursorTrustedWorkspace(await fsp.readFile(trust, "utf8"));
+        if (w) return w;
+      } catch {
+      }
+      return decodeCursorSlug(slug);
+    })();
+    cursorCwdMemo.set(trust, p);
+  }
+  return p;
+}
+async function cursorOriginAt(file) {
+  const cwd = await cursorProjectCwd(file);
+  return { ...cursorOriginOf(file), ...cwd ? { cwd } : {} };
 }
 function claudeProjectCwd(projectDir) {
   let p = claudeCwdMemo.get(projectDir);
@@ -3839,7 +4178,7 @@ ${candidates.slice(0, 20).map((c) => `  ${c}`).join("\n")}` : elsewhere ? `no ma
   if (name === "recall_turn") return renderRecall(await ensureFresh(), String(a.session ?? ""), Number(a.turn ?? 0));
   throw new Error(`unknown tool: ${name}`);
 }
-var import_legacy_home, readLike, INDEX_VERSION, EXCERPT, HOME, FACT_FILE, CACHE_FILE, TEXT_FILE, TEXT_LINES, LEGACY_FILE, CONFIG_FILE, DSH_ROOT, PI_ROOT, ROOTS, MEMORY_ROOTS, isMemoryFile, CANVAS_RECORDS, isCanvasFile, isSessionFile, strongest, clipLine, zstdInflate, ZSTD_MAX, zstdSkipped, metaLine, claudeCwdMemo, shortHash, emptyFacts, emptyCache, emptyText, tmpFor, LOCK_FILE, LOCK_STALE_MS, loadFacts, loadCache, loadText, quiet, schemeOf, artifactsLine, allPaths, OP_MARK, EVIDENCE, oneSpaced, asStored, CHECK_FRESH_MS, refreshInBackground, vocabCache, TOPICS_FILE, TOPICS_VERSION, emptyTopics, loadTopics, turnKey, cleanForJudge, labelStatus, DOSSIERS_FILE, DOSSIERS_VERSION, emptyDossiers, loadDossiers, emptyDossier, DOSSIERS_LOCK, DOSSIERS_LOCK_WAIT_MS, dossierWrites, CLI_VERSION, MCP_TOOLS;
+var import_legacy_home, readLike, INDEX_VERSION, EXCERPT, HOME, FACT_FILE, CACHE_FILE, TEXT_FILE, TEXT_LINES, LEGACY_FILE, CONFIG_FILE, DSH_ROOT, PI_ROOT, CURSOR_ROOT, ROOTS, MEMORY_ROOTS, isMemoryFile, CANVAS_RECORDS, isCanvasFile, isSessionFile, strongest, clipLine, zstdInflate, ZSTD_MAX, zstdSkipped, metaLine, cursorCwdMemo, SLUG_WALK_LIMIT, claudeCwdMemo, shortHash, emptyFacts, emptyCache, emptyText, tmpFor, LOCK_FILE, LOCK_STALE_MS, loadFacts, loadCache, loadText, quiet, schemeOf, artifactsLine, allPaths, OP_MARK, EVIDENCE, oneSpaced, asStored, CHECK_FRESH_MS, refreshInBackground, vocabCache, TOPICS_FILE, TOPICS_VERSION, emptyTopics, loadTopics, turnKey, cleanForJudge, labelStatus, DOSSIERS_FILE, DOSSIERS_VERSION, emptyDossiers, loadDossiers, emptyDossier, DOSSIERS_LOCK, DOSSIERS_LOCK_WAIT_MS, dossierWrites, CLI_VERSION, MCP_TOOLS;
 var init_lib = __esm({
   "cli/src/lib.ts"() {
     init_define_import_meta_env();
@@ -3848,6 +4187,7 @@ var init_lib = __esm({
     init_codex_session();
     init_dsh_session();
     init_pi_session();
+    init_cursor_session();
     init_dsh_zstd();
     init_turn_insight();
     init_project();
@@ -3866,7 +4206,8 @@ var init_lib = __esm({
     CONFIG_FILE = path.join(HOME, "config.json");
     DSH_ROOT = path.join(process.env.DSH_HOME ?? path.join(os.homedir(), ".dsh"), "sessions");
     PI_ROOT = path.join(os.homedir(), ".pi", "agent", "sessions");
-    ROOTS = process.env.WEFT_SESSION_ROOTS?.split(path.delimiter).filter(Boolean) ?? [path.join(os.homedir(), ".claude", "projects"), path.join(os.homedir(), ".codex", "sessions"), DSH_ROOT, PI_ROOT];
+    CURSOR_ROOT = path.join(os.homedir(), ".cursor", "projects");
+    ROOTS = process.env.WEFT_SESSION_ROOTS?.split(path.delimiter).filter(Boolean) ?? [path.join(os.homedir(), ".claude", "projects"), path.join(os.homedir(), ".codex", "sessions"), DSH_ROOT, PI_ROOT, CURSOR_ROOT];
     MEMORY_ROOTS = (() => {
       const env = process.env.WEFT_MEMORY_ROOTS;
       if (env !== void 0) {
@@ -3901,6 +4242,8 @@ var init_lib = __esm({
       const m = new RegExp(`^${key}:\\s*(.+)$`, "m").exec(body);
       return m ? m[1].trim() : void 0;
     };
+    cursorCwdMemo = /* @__PURE__ */ new Map();
+    SLUG_WALK_LIMIT = 4e3;
     claudeCwdMemo = /* @__PURE__ */ new Map();
     shortHash = (s) => createHash("sha1").update(s).digest("hex").slice(0, 12);
     emptyFacts = () => ({ version: INDEX_VERSION, builtAt: "", sessions: {}, skipped: {}, names: {}, bundles: {} });
@@ -3972,7 +4315,7 @@ var init_lib = __esm({
     CLI_VERSION = "0.5.3";
     MCP_TOOLS = [
       { name: "why_check", description: "Cheap first question before editing a file: does this artifact have any history in local agent sessions? One line; history true/false.", inputSchema: { type: "object", properties: { path: { type: "string", description: "file path (absolute or relative to cwd), URL, or arxiv:<id>" } }, required: ["path"] } },
-      { name: "why_file", description: "The turns across local Claude Code, Codex, DeepSeek Harness, Pi and Weft sessions that touched a file, URL or paper: when, what changed (\u0394, observed), what was asked, what the answer said about it (\u2248, a candidate explanation, not a verified reason). Each hit carries a deep link.", inputSchema: { type: "object", properties: { path: { type: "string" }, include_read: { type: "boolean", description: "also list turns that only read it (default false)" }, limit: { type: "number", description: "max hits (default 10)" } }, required: ["path"] } },
+      { name: "why_file", description: "The turns across local Claude Code, Codex, Cursor, DeepSeek Harness, Pi and Weft sessions that touched a file, URL or paper: when, what changed (\u0394, observed), what was asked, what the answer said about it (\u2248, a candidate explanation, not a verified reason). Each hit carries a deep link.", inputSchema: { type: "object", properties: { path: { type: "string" }, include_read: { type: "boolean", description: "also list turns that only read it (default false)" }, limit: { type: "number", description: "max hits (default 10)" } }, required: ["path"] } },
       { name: "find", description: "Where these exact words were asked (Q), answered (A) or attached (M) across local sessions, canvases and the memories Claude Code and Codex keep for themselves. Exact, case-insensitive match; every hit is a verbatim snippet with a pointer. When no turn says a phrase of several words, the turns that say every one of its words are listed instead, marked as such.", inputSchema: { type: "object", properties: { phrase: { type: "string" }, in: { type: "string", enum: ["q", "a", "m", "all"] }, limit: { type: "number" } }, required: ["phrase"] } },
       { name: "recall_turn", description: "One turn in full \u2014 the question, the answer, the tool calls with their diffs \u2014 by session id (or prefix) and turn number as shown by why_file.", inputSchema: { type: "object", properties: { session: { type: "string" }, turn: { type: "number" } }, required: ["session", "turn"] } }
     ];
@@ -6492,7 +6835,7 @@ ${log.join("").trim()}`);
 
   weft serve [--port N] [--no-open]          open the canvas app in the browser (local server on 127.0.0.1, default port ${DEFAULT_PORT})
   weft open <session-id | weft://link> [--port N]
-                                                   open a Claude Code / Codex / Pi session (or a why hit) in the canvas; starts the server in the background if needed
+                                                   open a Claude Code / Codex / Cursor / Pi session (or a why hit) in the canvas; starts the server in the background if needed
   weft stop                                  stop the background server weft open started
   weft graph <command> [options]            native graph / workspace file exchange; graph --help (no index or history access)
   weft index [--full] [--canvas <dir>]       build or refresh the index (--canvas: also read canvas backups in <dir>, remembered)

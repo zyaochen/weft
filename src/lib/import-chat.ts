@@ -12,13 +12,13 @@ import { autoLayout } from './layout';
 export interface ImportableConversation {
   title: string;
   messageCount: number;
-  source: 'chatgpt' | 'claude' | 'claude-code' | 'codex' | 'dsh' | 'pi';
+  source: 'chatgpt' | 'claude' | 'claude-code' | 'codex' | 'dsh' | 'pi' | 'cursor';
   /** Runner-session identity — set by session adapters only; the key the
       canonical-canvas contract matches on. */
   sessionId?: string;
   build: () => { nodes: ThoughtNode[]; edges: ThoughtEdge[] };
   /** Session adapters whose runner keeps subagent transcripts in files of
-      their own (Claude Code sidechains, Codex child rollouts) accept them
+      their own (Claude Code sidechains, Codex child rollouts, Cursor subagent transcripts) accept them
       here before `build`: each becomes a branch off the turn that spawned it. */
   adopt?: (subs: import('./adapters/shared').SubagentSession[]) => void;
 }

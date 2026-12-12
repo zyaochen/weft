@@ -23,12 +23,16 @@ export interface RunnerTool {
   url?: string;
   /** where inside the file the call looked, as the runner wrote it */
   locator?: { pages?: string; lines?: [number, number] };
+  /** the runner's log holds the call and never its result (Cursor's agent
+      transcripts): `result` is empty because nothing was recorded, not
+      because the tool said nothing */
+  noResult?: true;
 }
 
 /** One run a turn delegated to a subagent: who ran, what it was asked, what came back — and its
  *  own tool calls when the child's transcript is on disk. Pi's subagent tool writes the whole thing
- *  into the parent's tool result (the child keeps no session); Claude Code and Codex keep the child's
- *  transcript in a file of its own, adopted by the parent (see `SubagentSession`). */
+ *  into the parent's tool result (the child keeps no session); Claude Code, Codex and Cursor keep the
+ *  child's transcript in a file of its own, adopted by the parent (see `SubagentSession`). */
 export interface SubagentRun {
   /** the agent's name in the runner's own words (Pi: the agent definition; Claude Code: subagent_type) */
   agent: string;
@@ -44,7 +48,7 @@ export interface SubagentRun {
 
 /** A subagent's transcript on disk, offered to its parent conversation before the parent builds. */
 export interface SubagentSession {
-  runner: 'claude-code' | 'codex';
+  runner: 'claude-code' | 'codex' | 'cursor';
   sessionId: string;
   firstQuestion: string;
   turns: RunnerTurn[];
@@ -65,15 +69,16 @@ export interface RunnerTurn {
 }
 
 // Tool names → what they DID. Deterministic, runner-neutral: the same
-// table classifies a Claude Code `Edit` and a Codex `apply_patch`.
+// table classifies a Claude Code `Edit`, a Codex `apply_patch` and a
+// Cursor `StrReplace`.
 const TOOL_OPS: [RegExp, ToolOp][] = [
-  [/^(Read|NotebookRead|read_file|view_image)$/i, 'read'],
+  [/^(Read|ReadFile|NotebookRead|read_file|view_image)$/i, 'read'],
   [/^(Write|write_file)$/i, 'write'],
-  [/^(Edit|MultiEdit|NotebookEdit|apply_patch)$/i, 'edit'],
+  [/^(Edit|MultiEdit|NotebookEdit|StrReplace|apply_patch|ApplyPatch)$/i, 'edit'],
   [/^(Bash|BashOutput|Shell|exec_command|local_shell|write_stdin)$/i, 'run'],
-  [/^(Grep|Glob|LS|Search|WebSearch|web_search)$/i, 'search'],
+  [/^(Grep|Glob|LS|Search|rg|WebSearch|web_search)$/i, 'search'],
   [/^(WebFetch|Fetch)$/i, 'fetch'],
-  [/^(Task|Agent)$/i, 'agent'],
+  [/^(Task|Agent|Subagent)$/i, 'agent'],
 ];
 
 export function toolOpOf(name: string): ToolOp {
@@ -123,7 +128,9 @@ export function toolAttachments(turn: RunnerTurn): Attachment[] {
     name: `tool: ${tool.name}${tool.truncated ? ' (truncated)' : ''}`,
     type: 'text/plain',
     size: tool.call.length + tool.result.length,
-    content: `[call] ${tool.call}\n[result]\n${tool.result}`,
+    // a runner that logs no results gets no empty [result] section: the reader
+    // (and a model the node is sent to) should not take silence for an answer
+    content: tool.noResult ? `[call] ${tool.call}` : `[call] ${tool.call}\n[result]\n${tool.result}`,
     ...(tool.paths?.length ? { paths: tool.paths } : {}),
     ...(tool.op ? { op: tool.op } : {}),
   }));
