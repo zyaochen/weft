@@ -69,6 +69,12 @@ carry separate version numbers; CLI releases are tagged `cli-v<version>`.
 
 ### Fixed
 
+- `weft why`: a patch that changed several files showed the patch's first
+  changed line as `Δ` under every one of them, so a file could carry a line
+  that went into another. Each file now shows the first changed line of its
+  own section; a section with no changed line (a deleted file) shows none.
+  In `weft events` such a call carries `change` on each artifact instead of
+  on the call. The index is rebuilt once on the next run.
 - Text extracted from fetched web pages (proxy, Pages function, DSH plugin,
   attachment fallback) drops `<script>` / `<style>` blocks whose end tag has
   trailing whitespace, and keeps `&amp;lt;` as the literal text `&lt;`

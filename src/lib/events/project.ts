@@ -155,15 +155,23 @@ export function toolArtifacts(tool: RunnerTool, cwd?: string): ArtifactRef[] {
   return out;
 }
 
+const one = (s: string, max = 70): string => { const l = s.trim(); return l.length > max ? `${l.slice(0, max)}…` : l; };
+const isPatch = (t: RunnerTool): boolean => t.op === 'edit' && /^\*\*\* Begin Patch/m.test(t.call);
+const PATCH_FILE = /^\*\*\* (?:Add|Update|Delete) File: (.+)$/;
+
+/** A patch's first removed → added line, among the lines given. */
+function patchHead(lines: string[]): string | undefined {
+  const minus = lines.find((l) => l.startsWith('-') && !l.startsWith('---'))?.slice(1) ?? '';
+  const plus = lines.find((l) => l.startsWith('+') && !l.startsWith('+++'))?.slice(1) ?? '';
+  return minus || plus ? `${one(minus) || '∅'} → ${one(plus) || '∅'}` : undefined;
+}
+
 /** The first line that actually changed: an Edit's old → new, a codex
  *  patch's first removed → added line, a Write's opening line. */
 export function changeHead(t: RunnerTool): string | undefined {
-  const one = (s: string, max = 70): string => { const l = s.trim(); return l.length > max ? `${l.slice(0, max)}…` : l; };
-  if (t.op === 'edit' && /^\*\*\* Begin Patch/m.test(t.call)) {
-    const lines = t.call.split('\n');
-    const minus = lines.find((l) => l.startsWith('-') && !l.startsWith('---'))?.slice(1) ?? '';
-    const plus = lines.find((l) => l.startsWith('+') && !l.startsWith('+++'))?.slice(1) ?? '';
-    if (minus || plus) return `${one(minus) || '∅'} → ${one(plus) || '∅'}`;
+  if (isPatch(t)) {
+    const head = patchHead(t.call.split('\n'));
+    if (head) return head;
   }
   if (t.op === 'edit') {
     const m = t.call.match(/\n--- old\n([\s\S]*?)\n\+\+\+ new\n([\s\S]*)$/);
@@ -181,6 +189,27 @@ export function changeHead(t: RunnerTool): string | undefined {
     return `new file, ${body.length} chars: ${one(first, 80)}`;
   }
   return undefined;
+}
+
+/** A patch that names several files changed each of them differently:
+ *  the change head of every file, read from that file's own section and
+ *  keyed by the path as the header spells it. A section with no changed
+ *  line (a delete) has none. Null for any other call — one file, one head,
+ *  and `changeHead` is it. */
+export function patchHeads(t: RunnerTool): Map<string, string> | null {
+  if (!isPatch(t)) return null;
+  const sections = new Map<string, string[]>();
+  let current: string[] | undefined;
+  for (const l of t.call.split('\n')) {
+    const h = l.match(PATCH_FILE);
+    if (!h) { current?.push(l); continue; }
+    const path = h[1].trim();
+    current = sections.get(path) ?? sections.set(path, []).get(path)!;
+  }
+  if (sections.size < 2) return null;
+  const heads = new Map<string, string>();
+  for (const [path, lines] of sections) { const head = patchHead(lines); if (head) heads.set(path, head); }
+  return heads;
 }
 
 const opOf = (t: RunnerTool): ToolOp => t.op ?? 'unknown';
@@ -243,8 +272,13 @@ export function sessionToEvents(s: ProjectableSession): CanonicalEvent[] {
       // the runner's own call id names both records; a synthetic ref only
       // when the runner recorded none
       const nativeRef = tool.nativeCallId ?? `${t.itemIds[0] ?? `turn-${i}`}:tool${k}`;
-      const artifacts: ArtifactRef[] = toolArtifacts(tool, s.cwd);
-      const change = changeHead(tool);
+      // a patch over several files has no single change head: each file carries its own
+      const heads = patchHeads(tool);
+      const artifacts: ArtifactRef[] = toolArtifacts(tool, s.cwd).map((a) => {
+        const own = heads && a.observedPath ? heads.get(a.observedPath) : undefined;
+        return own ? { ...a, change: own } : a;
+      });
+      const change = heads ? undefined : changeHead(tool);
       const called: ToolCalled = {
         id: callId, kind: 'tool.called', ...base, source: src(nativeRef), ...OBS_PART,
         callId: tool.nativeCallId ?? callId, name: tool.name, op: opOf(tool), artifacts, excerpt: clip(tool.call), length: tool.call.length,
@@ -290,14 +324,15 @@ export function deriveTouches(events: CanonicalEvent[]): ArtifactTouch[] {
       // every distinct place the turn looked, kept across the fold
       const locators = [...(prev?.locators ?? [])];
       if (a.locator && !locators.some((l) => JSON.stringify(l) === JSON.stringify(a.locator))) locators.push(a.locator);
+      const head = a.change ?? e.change;
       if (!prev || stronger) {
-        const change = stronger ? (e.change ?? prev?.change) : prev?.change;
+        const change = stronger ? (head ?? prev?.change) : prev?.change;
         byKey.set(key, {
           artifact: a.id, op: e.op, sessionId: e.sessionId, turnId: e.turnId, turnIndex: e.turnIndex ?? 0,
           derivedFrom: e.id, ...(e.at ? { at: e.at } : {}), ...(change ? { change } : {}), ...(locators.length ? { locators } : {}),
         });
       } else {
-        if (!prev.change && e.change) prev.change = e.change;
+        if (!prev.change && head) prev.change = head;
         if (locators.length) prev.locators = locators;
       }
     }

@@ -81,6 +81,16 @@ writeFileSync(cxFrag2, [
   cx('response_item', { type: 'message', role: 'assistant', content: [{ type: 'output_text', text: '好。' }] }),
 ].join('\n'));
 
+// one patch, three files: an update, an add, a delete
+const cxMulti = join(tmp, 'rollout-cx-multi.jsonl');
+writeFileSync(cxMulti, [
+  cx('session_meta', { id: 'cx-multi', cwd: proj, timestamp: '2026-07-31T10:00:00.000Z' }),
+  cx('response_item', { type: 'message', role: 'user', content: [{ type: 'input_text', text: '拆成两个文件' }] }),
+  cx('response_item', { type: 'custom_tool_call', call_id: 'c1', name: 'apply_patch', input: '*** Begin Patch\n*** Update File: src/a.ts\n@@\n keep\n-const limit = 10;\n+const limit = 20;\n*** Add File: src/b.ts\n+export const page = 1;\n*** Delete File: src/c.ts\n*** End Patch' }),
+  cx('response_item', { type: 'custom_tool_call_output', call_id: 'c1', output: 'Done' }),
+  cx('response_item', { type: 'message', role: 'assistant', content: [{ type: 'output_text', text: '拆好了。' }] }),
+].join('\n'));
+
 // a session opened from a canvas hand-off: the anchor rides in the first message
 const ccAnchored = join(tmp, 'sid-anchored.jsonl');
 writeFileSync(ccAnchored, [
@@ -144,6 +154,22 @@ test('codex projects through the same contract: relative patch paths resolve aga
   assert.equal(call.sessionId, 'codex:cx-1');
   assert.deepEqual(call.artifacts, [{ id: 'file:///repo/src/a.ts', observedPath: 'src/a.ts' }]);
   assert.equal(call.change, 'a → b');
+});
+
+test('a patch over several files gives each file its own change head, and the call none', () => {
+  const call = events(cxMulti).find((e) => e.kind === 'tool.called');
+  assert.equal(call.change, undefined, 'no one line stands for three files');
+  assert.deepEqual(call.artifacts, [
+    { id: 'file:///repo/src/a.ts', observedPath: 'src/a.ts', change: 'const limit = 10; → const limit = 20;' },
+    { id: 'file:///repo/src/b.ts', observedPath: 'src/b.ts', change: '∅ → export const page = 1;' },
+    { id: 'file:///repo/src/c.ts', observedPath: 'src/c.ts' },
+  ]);
+  const touches = run('events', cxMulti, '--touches').trim().split('\n').map((l) => JSON.parse(l));
+  assert.deepEqual(touches.map((t) => [t.artifact.split('/').pop(), t.change]), [
+    ['a.ts', 'const limit = 10; → const limit = 20;'],
+    ['b.ts', '∅ → export const page = 1;'],
+    ['c.ts', undefined],
+  ]);
 });
 
 test('event ids are globally unique, even when a runner reuses its turn id after a compaction', () => {

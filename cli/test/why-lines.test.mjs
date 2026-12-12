@@ -125,6 +125,13 @@ test('the text answer: a table of lines, then the turns, each with the lines it 
   assert.match(text, /Q: 加一个分页大小\n(.*\n)*? {4}← line 10\n/);
 });
 
+test('a patch over two files shows each file its own change, not the patch\'s first', () => {
+  const text = run('why', 'src/api.ts');
+  assert.match(text, /Δ ∅ → export const pageSize = 50;/);
+  assert.doesNotMatch(text, /timeout = 5000/, 'that line went into other.ts');
+  assert.match(run('why', 'src/other.ts', '--json'), /"change": ?"∅ → export const timeout = 5000;"/);
+});
+
 test('a column, quotes and an absolute path are all the same question', () => {
   const want = jsonOf('why', 'src/api.ts:4').lines;
   assert.deepEqual(jsonOf('why', 'src/api.ts:4:12').lines, want);
