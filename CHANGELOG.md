@@ -9,6 +9,20 @@ carry separate version numbers; CLI releases are tagged `cli-v<version>`.
 
 ### Added
 
+- `weft why <path>:<line>[-<line>]`, and a `lines` argument on the MCP
+  `why_file` tool: for each line of the file as it is on disk, the recorded
+  turns whose write or edit carried that exact text (indentation aside),
+  latest first, then those turns with the lines each one wrote. Read off the
+  source sessions on demand; the index is unchanged. It is a text match, not
+  a blame: it does not prove a line has stood unchanged since; lines with
+  fewer than three letters or digits and bare keywords are not attributed;
+  a line with no recorded writer was typed by hand, produced by a command or
+  a formatter, or written in a session that is not on this machine. A range
+  is cut to 400 lines, only the 60 most recent sessions that changed the
+  file are read, a call longer than 32,000 characters is read up to that
+  point, and a change turn whose session file is gone is counted; the answer
+  states each.
+
 - `COMPARISON.md` / `COMPARISON_ZH.md`: how Weft differs from
   episodic-memory, claude-historian-mcp and claude-code-history-viewer, from
   their READMEs.

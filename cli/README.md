@@ -20,6 +20,7 @@ Indexes the agent sessions already on your machine (Claude Code, Codex, Cursor, 
 ```
 weft index [--full] [--canvas <dir>]
 weft why <path> [--include-read] [--all] [--limit N] [--json]
+weft why <path>:<line>[-<line>]    # the recorded turns that wrote the text now on those lines (a text match, not a blame)
 weft why --check <path>            # one line, exit 0/1: is there history here?
 weft find "<phrase>" [--in q|a|m]  # where these exact words were asked, answered or attached; failing that, where every word was
 weft recall <session> <n>

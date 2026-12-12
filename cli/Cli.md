@@ -28,6 +28,8 @@ weft stop                                    # 停止 weft open 启动的后台�
 weft index [--full] [--canvas <dir>]         # 构建/刷新索引（--canvas 同时索引画布备份目录，会被记住）
 weft why <path> [--include-read] [--all] [--limit N] [--json]
                                              # 触碰过某文件的各轮对话及其说了什么
+weft why <path>:<line>[-<line>] [--all] [--limit N] [--json]
+                                             # 这几行现在的文字是哪几轮写进去的（与磁盘文件做文本比对，不是 blame）
 weft why --check <path> [--fresh] [--json]   # 一行回答「这里有没有历史」，exit 0 有 / 1 无（cheap）
 weft find "<phrase>" [--in q|a|m] [--limit N] [--json]
                                              # 检索这些词出现在哪些提问(Q)/回答(A)/材料(M)里

@@ -27,9 +27,10 @@ const {
   ensureFresh,
   artifactsLine,
   summarize,
-  resolveQuery,
+  resolveLineQuery,
   hitsFor,
   renderWhy,
+  renderWhyLines,
   findWithWords,
   memoriesJson,
   suggestJson,
@@ -404,6 +405,8 @@ const USAGE = `Weft — the why layer
   weft index [--full] [--canvas <dir>]       build or refresh the index (--canvas: also read canvas backups in <dir>, remembered)
   weft why <path> [--include-read] [--all] [--limit N] [--json]
                                                    the turns that touched a file, and what they said
+  weft why <path>:<line>[-<line>] [--all] [--limit N] [--json]
+                                                   the recorded turns that wrote the text now on those lines (a text match against the file on disk)
   weft why --check <path> [--fresh] [--json]  one line: is there history here? exit 0 yes, 1 no (cheap; refreshes only a stale index)
   weft find "<phrase>" [--in q|a|m] [--limit N] [--json]
                                                    the turns where those words were asked (Q), answered (A) or attached (M)
@@ -504,9 +507,10 @@ async function main(argv: string[]): Promise<void> {
     if (!args[0]) { console.error(USAGE); process.exit(2); }
     const facts = await factsForCheck(flag('fresh'));
     if (!facts.builtAt) { console.error('no index yet — run: weft index'); process.exit(1); }
-    const { path: file } = await resolveQuery(facts, args[0], flag('all'));
+    // a check answers for the file, whatever line the path carried
+    const { path: file, asked } = await resolveLineQuery(facts, args[0], flag('all'));
     const hits = file ? hitsFor(facts, file, true).hits : [];
-    const r = renderCheck(facts, args[0], file, hits, flag('json'));
+    const r = renderCheck(facts, asked, file, hits, flag('json'));
     console.log(r.text);
     process.exit(r.has ? 0 : 1);
   }
@@ -514,7 +518,7 @@ async function main(argv: string[]): Promise<void> {
     if (!args[0]) { console.error(USAGE); process.exit(2); }
     const facts = flag('no-refresh') ? await loadFacts() : await ensureFresh();
     if (!facts.builtAt) { console.error('no index yet — run: weft index'); process.exit(1); }
-    const { path: file, candidates, elsewhere } = await resolveQuery(facts, args[0], flag('all'));
+    const { path: file, candidates, elsewhere, range } = await resolveLineQuery(facts, args[0], flag('all'));
     if (!file) {
       if (candidates.length === 0) {
         console.log(elsewhere
@@ -524,6 +528,15 @@ async function main(argv: string[]): Promise<void> {
       }
       console.log(`${candidates.length} files match "${args[0]}" — pick one:\n`);
       for (const c of candidates.slice(0, 20)) console.log(`  ${c}`);
+      return;
+    }
+    if (range) {
+      try {
+        console.log(await renderWhyLines(facts, file, range, await loadCache(), Number(value('limit') ?? 10) || 10, flag('json')));
+      } catch (err) {
+        console.error(err instanceof Error ? err.message : String(err));
+        process.exit(1);
+      }
       return;
     }
     const { hits, readsHidden } = hitsFor(facts, file, flag('include-read'));
