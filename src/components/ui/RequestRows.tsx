@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { Fragment, useState } from 'react';
 import { ClipboardCopy } from 'lucide-react';
 import { useT, fmt } from '../../i18n';
 import { copyText } from '../../lib/export';
@@ -23,12 +23,14 @@ function useKindLabels(): Record<RowKind, string> {
 }
 
 /** A request, row by row: each row opens to its full text. `changed` marks
-    rows (by index) that no longer read the same today. */
-export default function RequestRows({ rows, images, changed, note }: {
+    rows (by index) that no longer read the same today; `shared` is how many
+    leading rows read the same as the previous request, marked below them. */
+export default function RequestRows({ rows, images, changed, note, shared }: {
   rows: RequestRow[];
   images?: number;
   changed?: ReadonlySet<number>;
   note?: string;
+  shared?: number;
 }) {
   const t = useT();
   const labels = useKindLabels();
@@ -40,7 +42,8 @@ export default function RequestRows({ rows, images, changed, note }: {
   return (
     <div data-request-rows>
       {rows.map((r, i) => (
-        <div key={i} className="border-b border-line/50 last:border-0" data-request-row={r.kind} data-pending={r.pending ? '' : undefined} data-changed={changed?.has(i) ? '' : undefined}>
+        <Fragment key={i}>
+        <div className="border-b border-line/50 last:border-0" data-request-row={r.kind} data-pending={r.pending ? '' : undefined} data-changed={changed?.has(i) ? '' : undefined}>
           <button
             onClick={() => !r.pending && toggle(keyOf(r))}
             className="w-full flex items-start gap-2 px-3 py-1.5 text-xs text-left hover:bg-wash/60 transition-colors"
@@ -59,6 +62,10 @@ export default function RequestRows({ rows, images, changed, note }: {
             </pre>
           )}
         </div>
+        {shared === i + 1 && i + 1 < rows.length && (
+          <div className="px-3 py-0.5 text-2xs text-ink-faint bg-wash/60 border-b border-line/50" data-shared-boundary>↑ {t('req.sharedBoundary')}</div>
+        )}
+        </Fragment>
       ))}
       <div className="flex items-center gap-2 px-3 py-1.5 text-2xs text-ink-faint">
         {images ? <span>{fmt(t('req.images'), { n: images })}</span> : null}

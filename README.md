@@ -96,7 +96,7 @@ See [Branch a conversation](docs/tutorials/branch-ai-conversations.md) and [Conv
 
 ### 2. See what the model read
 
-- **Before sending**: "will send ~N tok · M messages" above the input expands into the full request, in order. The preview and the real request come from the same compiler.
+- **Before sending**: "will send ~N tok · M messages" above the input expands into the full request, in order. The preview and the real request come from the same compiler. It also says how many leading rows read the same as the request behind the answer you are following up: the part a prompt-prefix cache could reuse, if the provider keeps one.
 - **After sending**: each answer version keeps the request it was generated from; rows that differ from what the node would read now are marked **Changed since**.
 - **When upstream changes**: the answer is marked **Upstream changed** instead of going stale silently.
 

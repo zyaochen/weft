@@ -4,13 +4,15 @@ import { useStore } from '../../store';
 import { shownStaleIds } from '../../lib/stale-judge';
 import { isImeComposing } from '../../utils';
 import { useUiStore } from '../../lib/ui-store';
-import { previewAsk } from '../../lib/request-view';
+import { previewAsk, requestRows, type RowKind } from '../../lib/request-view';
+import { loadReceipt, type Receipt } from '../../lib/receipts';
+import { sameModel, sharedPrefix } from '../../lib/shared-prefix';
 import RequestRows from '../ui/RequestRows';
 import { useShallow } from 'zustand/react/shallow';
 import { processFile, FILE_INPUT_ACCEPT } from '../../lib/attachments';
 import SearchToggles from '../ui/SearchToggles';
 import type { Attachment } from '../../types';
-import { countTokens } from '../../utils';
+import { countTokens, formatStamp } from '../../utils';
 import { useT, fmt } from '../../i18n';
 import MentionSurface from '../ui/NodeMention';
 import { useMentions } from '../../lib/mentions';
@@ -124,6 +126,32 @@ export default function FollowUpInput({
     return last.prompt_tokens;
   }, [nodes, nodeId]);
 
+  // The request behind the answer being followed up, read back once the
+  // preview is open: what the next request shares with it from the front is
+  // what a prompt-prefix cache could reuse. Kept with the key it was loaded
+  // for, so a node switch never shows another answer's comparison.
+  const answeredAt = useStore((s) => { const d = s.nodes.find((n) => n.id === nodeId)?.data; return d?.generatedAts?.[d.responseIndex]; });
+  const receiptKey = previewOpen && answeredAt ? `${nodeId}@${answeredAt}` : '';
+  const [loaded, setLoaded] = useState<{ key: string; receipt: Receipt | null }>({ key: '', receipt: null });
+  useEffect(() => {
+    if (!receiptKey) return;
+    let live = true;
+    void loadReceipt(nodeId, answeredAt)
+      .then((receipt) => { if (live) setLoaded({ key: receiptKey, receipt }); })
+      .catch(() => { if (live) setLoaded({ key: receiptKey, receipt: null }); });
+    return () => { live = false; };
+  }, [receiptKey, nodeId, answeredAt]);
+  // an agent runtime builds its own request; a receipt with texts missing cannot be compared
+  const before = loaded.key === receiptKey && loaded.receipt && !loaded.receipt.incomplete && loaded.receipt.lane !== 'agent' && base.lane !== 'agent' ? loaded.receipt : null;
+  const beforeRows = useMemo(() => (before ? requestRows(before.additions, before.messages) : []), [before]);
+  const prefix = useMemo(() => {
+    if (!before) return null;
+    const at = formatStamp(before.at);
+    if (!sameModel(before.model, base.model)) return { at, other: { before: before.model, now: base.model } };
+    return { at, shared: sharedPrefix(beforeRows, rows) };
+  }, [before, beforeRows, base.model, rows]);
+  const kindLabel = (k: RowKind) => t(`req.kind.${k}`);
+
   // Auto-focus continue input when switching nodes or staging selected text
   useEffect(() => {
     const t = setTimeout(() => {
@@ -165,8 +193,23 @@ export default function FollowUpInput({
             {preview.backgroundHeavy && (
               <p className="text-2xs text-amber-600 mt-0.5">{t('followup.layerWarning')}</p>
             )}
+            {prefix?.other && (
+              <p className="text-2xs text-ink-faint mt-0.5 leading-relaxed" data-prefix-hint="other-model">
+                {fmt(t('followup.prefixOtherModel'), { at: prefix.at, a: prefix.other.before, b: prefix.other.now })}
+              </p>
+            )}
+            {prefix?.shared && (
+              <p className="text-2xs text-ink-faint mt-0.5 leading-relaxed" data-prefix-hint="compared" data-shared-rows={prefix.shared.rows} data-shared-tokens={prefix.shared.tokens}>
+                {prefix.shared.rows > 0
+                  ? fmt(t('followup.prefixSame'), { k: prefix.shared.rows, m: rows.length, n: prefix.shared.tokens, at: prefix.at })
+                  : fmt(t('followup.prefixNone'), { at: prefix.at })}
+                {prefix.shared.partsAt && ` ${prefix.shared.partsAt.before === prefix.shared.partsAt.now
+                  ? fmt(t('followup.prefixPartsSame'), { i: prefix.shared.rows + 1, a: kindLabel(prefix.shared.partsAt.now) })
+                  : fmt(t('followup.prefixParts'), { i: prefix.shared.rows + 1, a: kindLabel(prefix.shared.partsAt.before), b: kindLabel(prefix.shared.partsAt.now) })}`}
+              </p>
+            )}
           </div>
-          <RequestRows rows={rows} images={base.images.length} note={preview.note} />
+          <RequestRows rows={rows} images={base.images.length} note={preview.note} shared={prefix?.shared?.rows} />
         </div>
       )}
 

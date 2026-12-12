@@ -189,6 +189,27 @@ try {
   await check('The answer keeps its request: the receipt equals what was sent, system addition first', rec[0]?.kind === 'addition' && JSON.stringify(rec.filter((r) => r.kind !== 'addition').map((r) => r.content)) === JSON.stringify(reqContents));
   await check('Right after answering, nothing in the receipt is marked as changed', rec.every((r) => !r.changed));
   await modal.locator('button').filter({ has: page.locator('svg.lucide-x') }).first().click();
+
+  // ── Shared prefix: what the next request has in common with this one ──
+  await summaryBtn.click();
+  await pop.waitFor();
+  const hint = page.locator('[data-prefix-hint="compared"]');
+  await hint.waitFor();
+  const next = await readRows(pop);
+  let same = 0;
+  while (same < rec.length && same < next.length && rec[same].content === next[same].content) same++;
+  const sameTokens = next.slice(0, same).reduce((n, r) => n + (r.tokens ?? 0), 0);
+  const hintText = await hint.textContent();
+  await page.screenshot({ path: file('02b-shared-prefix.png') });
+  await save('shared-prefix.json', { same, sameTokens, hintText, before: rec.map((r) => r.kind), next: next.map((r) => r.kind) });
+  await check('A follow-up preview counts the leading rows that read the same as the request behind the answer', same > 0 && Number(await hint.getAttribute('data-shared-rows')) === same && Number(await hint.getAttribute('data-shared-tokens')) === sameTokens, { same, sameTokens, hintText });
+  await check('The row list marks where the shared part ends', await pop.evaluate((el) => {
+    const mark = el.querySelector('[data-shared-boundary]');
+    return mark ? [...el.querySelectorAll('[data-request-row]')].filter((r) => r.compareDocumentPosition(mark) & Node.DOCUMENT_POSITION_FOLLOWING).length : -1;
+  }) === same);
+  await check('The memory block went out after the last answer both times, so the hint names it as where the two requests part', rec[same]?.kind === 'memory' && next[same]?.kind !== 'memory' && (hintText ?? '').includes(`第 ${same + 1} 行分开：上一次请求这里是「记忆」`), { before: rec[same]?.kind, now: next[same]?.kind });
+  await summaryBtn.click();
+  await pop.waitFor({ state: 'detached' });
   await st(() => window.__store.getState().editResponse('m', 'Revised side fact REVISED'));
   await page.locator('[data-open-receipt]').first().click();
   await modal.locator('[data-request-rows]').waitFor();

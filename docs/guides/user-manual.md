@@ -130,6 +130,8 @@ Click it and the full request expands, in the order the model reads it:
 
 Every row opens to its full text; **Copy full request** is at the bottom. The preview and the real send come from the same compiler and match message-for-message.
 
+When the answer you are following up kept its request (§7), the expanded preview also says how much of the next request reads the same from the front, for example **"The first 4 of 9 rows (~131 tok) read the same as the request behind this answer"** in the acceptance run behind this section. A marker sits under the last such row, and where the two requests part the line names the row and what each request has there. A prompt-prefix cache matches a request from its first byte, so this is the part such a cache could reuse. Whether a provider keeps such a cache, and whether it was used this time, is not visible in Weft. The comparison is with that one request, whole rows only, and only when both go to the same model; agent runtimes build their own request and get no such line. With memory or recall on, that block sits after the last answer in each request, so the two part there.
+
 ![Full request expanded: system, references, conversation, memory, and your current question](../manual/12-request-preview.png)
 
 In the measured run, after the follow-up the follow-up node's next turn is 6 messages; the conversation portion is about 2,315 tokens, and both earlier turns are present:

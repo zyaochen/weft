@@ -25,7 +25,7 @@
 | `npm run build`（类型检查 + 生产构建） | 通过 |
 | `npm run lint` | 通过 |
 | `npm --prefix cli test` | 通过：123/123 |
-| `npm run test:layout` · `test:json-canvas` · `test:live-log` · `test:subagents` · `test:cursor` | 通过 |
+| `npm run test:layout` · `test:json-canvas` · `test:live-log` · `test:subagents` · `test:cursor` · `test:shared-prefix` | 通过 |
 | `npm run website:build` 后 `npm run website:check` | 通过 |
 
 ## 验收脚本
@@ -37,7 +37,7 @@
 | `verify-cli-package.mjs <tgz>` | 把 `weft-canvas` 安装包装进空项目；`weft serve`；打开画布；上传 PDF；`weft setup skill`；Agent 实时改画布；重复启动；端口冲突；Ctrl+C 退出 | 通过：12/12 |
 | `verify-install-release.mjs` | 通过 20 条公开 Node 命令全新安装；12 个 Skill 文件的大小和 SHA-256 与清单一致；dry run 不改项目；重复安装被拒绝 | 通过：53/53 |
 | `verify-byo.mjs` | 不配 key、不配模型：代理空启动；在对话框里添加 OpenAI 兼容端点后列出其模型；自建 `/v1/systemone` 端点成为决策模型并给两模型扇出排序（本地替身端点） | 通过：9/9 |
-| `verify-context-visible.mjs` | 追问预览与页面发出、代理转发的请求逐条一致；每个回答版本保留其请求；标出此后变化的行；拖线重连拒绝成环；插入与删除中间一步 | 通过：35/35 |
+| `verify-context-visible.mjs` | 追问预览与页面发出、代理转发的请求逐条一致；每个回答版本保留其请求；标出此后变化的行；预览数出开头与回答背后的请求逐字相同的行，并标出到哪一行为止；拖线重连拒绝成环；插入与删除中间一步 | 通过：38/38 |
 | `verify-replay-plan.mjs` | 一键重放按依赖顺序重跑过期节点，跳过输入未变的节点，失败节点之下不再运行，并可一键重试 | 通过：13/13 |
 | `verify-tool-outputs.mjs` | 早先的工具输出默认不进追问；附件面板标出它们，点一下可带回其中一条；请求过大时给出提示 | 通过：9/9 |
 | `verify-local-atlas.mjs` | `weft setup skill` 安装 `/weft` 和 `$weft`；`weft open` 后台启动服务并打开一个 Claude Code 会话；追加到会话文件的一轮自动出现在画布上；Cursor 记录出现在列表里，并能按文件名打开；`weft stop` 结束服务 | 通过：19/19 |
