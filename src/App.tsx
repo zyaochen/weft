@@ -50,7 +50,7 @@ import type { Attachment, ThoughtNode as ThoughtNodeType, ThoughtEdge } from './
 import { processFile, FILE_INPUT_ACCEPT } from './lib/attachments';
 import { walkUpAncestors, partitionContext } from './lib/graph';
 import { buildContext } from './store/context-builder';
-import { exportActiveParadigm, exportActiveProjectJson, exportEventLogCsv } from './lib/export';
+import { exportActiveParadigm, exportActiveJsonCanvas, exportActiveProjectJson, exportEventLogCsv } from './lib/export';
 import { exportActiveVault } from './lib/vault-export';
 import { countTokens } from './utils';
 import { COLORS, FRAME_COLORS, PANEL_INSET } from './lib/constants';
@@ -1956,6 +1956,16 @@ function Canvas() {
                   data-menu-export-vault
                 >
                   <FileText size={14} strokeWidth={1.75} className="text-ink-faint shrink-0" /> {t('toolbar.exportVault')}
+                </button>
+              )}
+              {hasNodes && !isParadigm && (
+                <button
+                  onClick={() => { setMoreOpen(false); void exportActiveJsonCanvas(); }}
+                  className="w-full text-left px-3 py-2 text-xs text-ink hover:bg-wash transition-colors flex items-center gap-2.5"
+                  title={t('toolbar.exportJsonCanvasTitle')}
+                  data-menu-export-jsoncanvas
+                >
+                  <Frame size={14} strokeWidth={1.75} className="text-ink-faint shrink-0" /> {t('toolbar.exportJsonCanvas')}
                 </button>
               )}
               {hasEvents && (

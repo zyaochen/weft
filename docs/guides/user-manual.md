@@ -233,10 +233,11 @@ To ask "which turns of conversation touched this file and why", use `weft why <f
 
 ## Export and backup
 
-The **⋯** menu has two export actions:
+The **⋯** menu has three export actions (the screenshot predates the third):
 
 - **Export backup (.json)** — the full canvas; can be re-imported on another machine as-is.
 - **Export as linked notes (.zip)** — one Markdown per node; the extracted folder opens directly as an Obsidian vault. Measured run produced 9 files (8 nodes + 1 index page).
+- **Export as canvas file (.canvas)** — the whole canvas as one file in the open [JSON Canvas](https://jsoncanvas.org) format: every node is a text card at the place and size it has here (the question quoted above the answer), a link material is a link card, a frame is a group, and each wire is an arrow leaving and arriving on the same sides. Attachments are listed by name only, and models, highlights and run state are not carried; this is a one-way export, so keep the JSON backup for restoring. Covered by unit tests on the file's structure; not yet checked by opening it in each editor that reads the format.
 
 Each note opens with metadata, writes the question as a callout, the answer as the body, and closes with `[[wikilinks]]` for the surrounding relationships:
 
