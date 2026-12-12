@@ -19,6 +19,18 @@ carry separate version numbers; CLI releases are tagged `cli-v<version>`.
   their place and size, link materials are link cards, frames are groups,
   wires are arrows. Attachments go by name only and the export is one-way;
   the file has not been opened in each editor that reads the format.
+- Cursor agent transcripts (`~/.cursor/projects/<project>/agent-transcripts`)
+  as a source: `weft index` / `why` / `find` / `recall` read them, the Session
+  Atlas lists them and opens one as a graph, and a subagent transcript hangs
+  off the turn that launched it. The format names neither the session nor
+  its workspace: the id is the file name, the workspace comes from the
+  project folder's `.workspace-trusted`, else from the folder name when
+  exactly one existing directory matches it (CLI, not on Windows), else from
+  a path the transcript touched. It records tool calls without results and
+  no per-message clock, so a failed call reads like a successful one, times
+  are the client's minute stamp on each question, a deleted file is not
+  listed as a change, and the Atlas offers no "open in terminal" for these
+  cards.
 
 ### Changed
 

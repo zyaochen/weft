@@ -311,7 +311,7 @@ node scripts/e2e-user-journey.mjs evidence/weft-user-journey-$(date -u +%Y%m%dT%
 | 发送前的完整请求、回执与"现已不同"、改接、插入一步、删除改为归档（第 6、7、10、11 节） | 35/35 项检查通过 | `scripts/verify-context-visible.mjs` |
 | 判断模型给多模型分支打分、换个模型重答（第 5 节） | 18/18 项检查通过，答题模型和判断模型都是真实的托管模型 | `scripts/verify-node-judge.mjs` |
 | 一键重放（第 12 节） | 13/13 项检查通过 | `scripts/verify-replay-plan.mjs` |
-| 把 Agent 会话打开成图、`/weft`、凝练（第 14 节） | 17/17 项检查通过 | `scripts/verify-local-atlas.mjs` |
+| 把 Agent 会话打开成图、`/weft`、凝练（第 14 节） | 19/19 项检查通过 | `scripts/verify-local-atlas.mjs` |
 | 终端 Agent 直接改画布（Claude Code、Codex 各一次，第 15 节） | 各自读取 Skill、开分支、接引用、作答并写回，回执存进画布；45 秒 / 93 秒 | `scripts/verify-real-host.mjs` |
 | 两个终端 Agent 同时改同一张画布 | 都完成任务；Codex 遇到一次冲突后重新读取完成；各自的输入里没有对方分支的内容；96 秒 / 130 秒 | `scripts/verify-multi-agent.mjs` |
 

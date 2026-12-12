@@ -1,6 +1,6 @@
 # Why layer: CLI and read-only MCP
 
-The Why layer indexes local Claude Code, Codex, DeepSeek Harness, Pi, and Weft canvas conversations together. Start with a file, an exact phrase, a URL, or an arXiv paper id; the result points back to the matching turn.
+The Why layer indexes local Claude Code, Codex, Cursor, DeepSeek Harness, Pi, and Weft canvas conversations together. Start with a file, an exact phrase, a URL, or an arXiv paper id; the result points back to the matching turn.
 
 **Contents**
 
@@ -92,6 +92,8 @@ For native Harness queries and their release status, see the [DeepSeek Harness p
 | `Δ` | Observed edit or write from a tool call |
 | `≈` | Candidate explanation inferred from the answer; not a verified fact |
 | `↗` | Pointer back to the source turn or canvas node |
+
+A Cursor agent transcript records tool calls without their results and has no per-message clock. `Δ` is read from the call itself (the patch, the replaced string, the written file), so an edit that failed is listed like one that succeeded; the time shown is the client's minute stamp on the question; a deleted file is not listed. The workspace is the one named by the project folder's `.workspace-trusted` file; without it, the folder name is matched against existing directories and used only when exactly one fits (not on Windows), and failing that a path the transcript touched stands in. A transcript that answers none of these is indexed without a workspace.
 
 ## Examples
 

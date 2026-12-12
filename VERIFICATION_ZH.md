@@ -24,8 +24,8 @@
 |---|---|
 | `npm run build`（类型检查 + 生产构建） | 通过 |
 | `npm run lint` | 通过 |
-| `npm --prefix cli test` | 通过：101/101 |
-| `npm run test:layout` · `test:json-canvas` · `test:live-log` · `test:subagents` | 通过 |
+| `npm --prefix cli test` | 通过：109/109 |
+| `npm run test:layout` · `test:json-canvas` · `test:live-log` · `test:subagents` · `test:cursor` | 通过 |
 | `npm run website:build` 后 `npm run website:check` | 通过 |
 
 ## 验收脚本
@@ -40,7 +40,7 @@
 | `verify-context-visible.mjs` | 追问预览与页面发出、代理转发的请求逐条一致；每个回答版本保留其请求；标出此后变化的行；拖线重连拒绝成环；插入与删除中间一步 | 通过：35/35 |
 | `verify-replay-plan.mjs` | 一键重放按依赖顺序重跑过期节点，跳过输入未变的节点，失败节点之下不再运行，并可一键重试 | 通过：13/13 |
 | `verify-tool-outputs.mjs` | 早先的工具输出默认不进追问；附件面板标出它们，点一下可带回其中一条；请求过大时给出提示 | 通过：9/9 |
-| `verify-local-atlas.mjs` | `weft setup skill` 安装 `/weft` 和 `$weft`；`weft open` 后台启动服务并打开一个 Claude Code 会话；追加到会话文件的一轮自动出现在画布上；`weft stop` 结束服务 | 通过：17/17 |
+| `verify-local-atlas.mjs` | `weft setup skill` 安装 `/weft` 和 `$weft`；`weft open` 后台启动服务并打开一个 Claude Code 会话；追加到会话文件的一轮自动出现在画布上；Cursor 记录出现在列表里，并能按文件名打开；`weft stop` 结束服务 | 通过：19/19 |
 | `verify-canvas-bridge.mjs` | 实时画布桥接：token 文件权限、未授权与外部来源拒绝、分支与引用编辑、幂等重放、版本冲突、撤销、写回、刷新后关闭 | 通过：27/27 |
 | `verify-multi-agent.mjs` | 两个宿主从同一版本同时改一张画布：恰好一个成功，另一个收到 `REVISION_CONFLICT`；兄弟分支互不可见；下游过期回答进入队列 | 通过：16/16 |
 | `verify-workspace-cli.mjs` | 公开 workspace CLI，纯图入口与统一入口，大小与结构限制 | 通过：308/308 |

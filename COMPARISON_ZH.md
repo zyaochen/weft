@@ -16,7 +16,7 @@
 | | Weft | episodic-memory | claude-historian-mcp | claude-code-history-viewer |
 |---|---|---|---|---|
 | 主要用途 | 找出某个文件或某句话背后的轮次；在画布上编辑下一轮的上下文 | 给 Agent 做语义回忆 | 通过 MCP 搜索和总结历史 | 浏览、搜索、分析历史 |
-| 读取的来源 | Claude Code、Codex、DeepSeek Harness、Pi、Weft 画布 | Claude Code、Codex、Cursor、opencode、Oh My Pi | Claude Code 会话 JSONL | 据其 README 共 31 种助手 |
+| 读取的来源 | Claude Code、Codex、Cursor、DeepSeek Harness、Pi、Weft 画布 | Claude Code、Codex、Cursor、opencode、Oh My Pi | Claude Code 会话 JSONL | 据其 README 共 31 种助手 |
 | 检索方式 | 按锚点查（文件路径、URL、arXiv 编号），短语精确匹配、不区分大小写 | 语义检索 | 模糊匹配与查询扩展；其 README 列了 12 种算法 | 应用内搜索 |
 | 是否写磁盘 | 派生索引写在 `~/.weft`；原会话日志从不改写 | 每次会话结束时建索引 | 据其 README 不写 | 本页未涉及 |
 | 给 Agent 的接口 | 只读 MCP server（4 个工具）、`/weft` 与 `$weft`、画布 Skill | MCP server、Claude Code 与 Codex 插件 | MCP server | 无，是给人看的查看器 |

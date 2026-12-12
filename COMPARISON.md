@@ -25,7 +25,7 @@ If an entry is out of date, please open an issue or a pull request.
 | | Weft | episodic-memory | claude-historian-mcp | claude-code-history-viewer |
 |---|---|---|---|---|
 | Main job | Find the turns behind a file or phrase; edit the context of the next turn on a canvas | Semantic recall for agents | Search and summarise history through MCP | Browse, search and analyse history |
-| Sources it reads | Claude Code, Codex, DeepSeek Harness, Pi, Weft canvases | Claude Code, Codex, Cursor, opencode, Oh My Pi | Claude Code session JSONL | 31 assistants, per its README |
+| Sources it reads | Claude Code, Codex, Cursor, DeepSeek Harness, Pi, Weft canvases | Claude Code, Codex, Cursor, opencode, Oh My Pi | Claude Code session JSONL | 31 assistants, per its README |
 | How it searches | Anchored lookups (file path, URL, arXiv id) and exact, case-insensitive phrases | Semantic search | Fuzzy matching and query expansion; its README lists 12 algorithms | Search in the app |
 | Writes to disk | Derived index under `~/.weft`; source logs are never rewritten | Index built at the end of each session | Nothing, per its README | Not covered here |
 | Agent interface | Read-only MCP server (4 tools), `/weft` and `$weft`, a canvas Skill | MCP server, Claude Code and Codex plugins | MCP server | None; a viewer for people |

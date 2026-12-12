@@ -311,7 +311,7 @@ The script writes screenshots, exports, and `metrics.json` into the given direct
 | Pre-send full request, receipts and "Changed since", reconnect, insert step, archive instead of delete ([§6](#6-before-sending-see-the-full-request), [§7](#7-after-sending-read-any-versions-receipt), [§10](#10-connect-reconnect-insert-a-step), [§11](#11-materials-delete-archive)) | 35/35 checks | `scripts/verify-context-visible.mjs` |
 | Decision-model branch scoring, answer-with-another-model ([§5](#5-have-several-models-answer-together)) | 18/18 checks, both the answering model and the decision model are real hosted models | `scripts/verify-node-judge.mjs` |
 | One-click replay ([§12](#12-replay-the-affected-nodes)) | 13/13 checks | `scripts/verify-replay-plan.mjs` |
-| Sessions opened as graphs, `/weft`, condense ([§14](#14-open-an-agent-session-as-a-graph)) | 17/17 checks | `scripts/verify-local-atlas.mjs` |
+| Sessions opened as graphs, `/weft`, condense ([§14](#14-open-an-agent-session-as-a-graph)) | 19/19 checks | `scripts/verify-local-atlas.mjs` |
 | Terminal agents editing the canvas directly (one each of Claude Code and Codex, [§15](#15-let-a-terminal-agent-edit-the-canvas-directly)) | Each read the Skill, branched, wired a reference, answered, wrote back; receipt stored on canvas; 45 s / 93 s | `scripts/verify-real-host.mjs` |
 | Two terminal agents editing the same canvas simultaneously | Both finished; Codex hit one conflict, reread the canvas, completed; neither saw the other's branch in its input; 96 s / 130 s | `scripts/verify-multi-agent.mjs` |
 
