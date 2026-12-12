@@ -2275,6 +2275,62 @@ var init_dsh_zstd = __esm({
   }
 });
 
+// src/lib/events/lines.ts
+function writtenLines(tool, same) {
+  if (tool.op !== "write" && tool.op !== "edit") return null;
+  if (!callClipped(tool)) return linesOf(tool.call, tool, same);
+  return linesOf(tool.call.replace(CLIPPED, ""), tool, same)?.slice(0, -1) ?? null;
+}
+function linesOf(call2, tool, same) {
+  if (tool.op === "edit" && /^\*\*\* Begin Patch/m.test(call2)) {
+    let on = false;
+    let named = false;
+    const out2 = [];
+    for (const l of call2.split("\n")) {
+      const h = l.match(PATCH_FILE);
+      if (h) {
+        on = h[1] !== "Delete" && same(h[2].trim());
+        named ||= on;
+        continue;
+      }
+      if (on && l.startsWith("+")) out2.push(l.slice(1));
+    }
+    return named ? out2 : null;
+  }
+  if (!(tool.paths ?? []).some(same)) return null;
+  if (tool.op === "write") return call2.replace(/^[^\n]*\n\n?/, "").split("\n");
+  const header = call2.split("\n", 1)[0];
+  const rest = call2.slice(header.length + 1);
+  if (!rest.startsWith(OLD)) return [];
+  const out = [];
+  for (const block of rest.slice(OLD.length).split(`
+
+${header}
+${OLD}`)) {
+    const cut = block.indexOf(NEW);
+    if (cut < 0) continue;
+    const had = new Set(block.slice(0, cut).split("\n"));
+    for (const l of block.slice(cut + NEW.length).split("\n")) if (!had.has(l)) out.push(l);
+  }
+  return out;
+}
+function isGenericLine(line) {
+  const k = lineKey(line);
+  return k.replace(/[^\p{L}\p{N}]/gu, "").length < 3 || /^[\s})\]]*(else|end|fi|done|esac|try|finally|do|then|return|break|continue|pass)\b[\s{};:]*$/.test(k);
+}
+var PATCH_FILE, OLD, NEW, CLIPPED, callClipped, lineKey;
+var init_lines = __esm({
+  "src/lib/events/lines.ts"() {
+    init_define_import_meta_env();
+    PATCH_FILE = /^\*\*\* (Add|Update|Delete) File: (.+)$/;
+    OLD = "--- old\n";
+    NEW = "\n+++ new\n";
+    CLIPPED = /\n…\[truncated, \d+ chars total\]$/;
+    callClipped = (tool) => CLIPPED.test(tool.call);
+    lineKey = (line) => line.trim();
+  }
+});
+
 // src/lib/events/manifests.ts
 var OBS_FULL2, OBS_PART2, UNKNOWN, CLAUDE_CODE_MANIFEST, CODEX_MANIFEST, WEFT_MANIFEST, PI_MANIFEST, DSH_MANIFEST, CURSOR_MANIFEST, MANIFESTS;
 var init_manifests = __esm({
@@ -2712,6 +2768,8 @@ __export(lib_exports, {
   renderFind: () => renderFind,
   renderRecall: () => renderRecall,
   renderWhy: () => renderWhy,
+  renderWhyLines: () => renderWhyLines,
+  resolveLineQuery: () => resolveLineQuery,
   resolveQuery: () => resolveQuery,
   sampleQuestions: () => sampleQuestions,
   setDossier: () => setDossier,
@@ -3441,7 +3499,7 @@ function fragmentsOf(facts, sessionId) {
 function turnNumber(facts, h) {
   return (fragmentsOf(facts, h.session.id).find((f) => f.key === h.sourceKey)?.offset ?? 0) + h.turn.i;
 }
-async function renderWhy(facts, file, hits, readsHidden, cache, limit, json) {
+async function renderWhy(facts, file, hits, readsHidden, cache, limit, json, lines) {
   const out = [];
   const bySession = /* @__PURE__ */ new Map();
   for (const h of hits) (bySession.get(h.session.id) ?? bySession.set(h.session.id, []).get(h.session.id)).push(h);
@@ -3456,7 +3514,8 @@ async function renderWhy(facts, file, hits, readsHidden, cache, limit, json) {
       turns: hits.length,
       sessions: bySession.size,
       readsHidden,
-      evidence: EVIDENCE,
+      evidence: lines ? { ...EVIDENCE, lines: LINE_EVIDENCE } : EVIDENCE,
+      ...lines ? { lines: lineJson(facts, lines) } : {},
       hits: [...shown].map((h) => {
         const c = interp(h);
         return {
@@ -3482,13 +3541,14 @@ async function renderWhy(facts, file, hits, readsHidden, cache, limit, json) {
   }
   const label = await displayOf(file, facts.names);
   const n = hits.length;
-  const head = `why ${label}  \xB7  ${n} turn${n === 1 ? "" : "s"} in ${bySession.size} session${bySession.size === 1 ? "" : "s"}`;
+  const head = lines ? lineHead(label, lines, n) : `why ${label}  \xB7  ${n} turn${n === 1 ? "" : "s"} in ${bySession.size} session${bySession.size === 1 ? "" : "s"}`;
   const notes = [
     readsHidden ? `${readsHidden} read${readsHidden === 1 ? "" : "s"} hidden, --include-read` : "",
     n > limit ? `showing ${limit}, --limit for more` : ""
   ].filter(Boolean);
   out.push(`${head}${notes.length ? `  (${notes.join("; ")})` : ""}
 `);
+  if (lines) out.push(...lineTable(facts, lines), "");
   let printed = 0;
   for (const g of groups) {
     const mine = g.filter((h) => shown.has(h));
@@ -3501,6 +3561,8 @@ async function renderWhy(facts, file, hits, readsHidden, cache, limit, json) {
       out.push(`  ${when(h.turn, s)}  ${OP_MARK[h.touch.op]}  #${turnNumber(facts, h)}${where ? `  ${where}` : ""}  ${openLink(h)}`);
       out.push(`    Q: ${h.turn.q}${c.p ? `   \u2934 ${c.p}` : ""}`);
       if (h.touch.d) out.push(`    \u0394 ${h.touch.d}`);
+      const wrote = lines?.lines.filter((l) => l.by.includes(h)).map((l) => l.n);
+      if (wrote?.length) out.push(`    \u2190 ${wrote.length === 1 ? "line" : "lines"} ${spans(wrote)}`);
       const about = c.m?.[file];
       if (about) out.push(`    \u2248 ${about}`);
       else if (c.c) out.push(`    \u2248 ${c.c}   (closing line)`);
@@ -3508,9 +3570,153 @@ async function renderWhy(facts, file, hits, readsHidden, cache, limit, json) {
     }
     out.push("");
   }
-  if (!printed) out.push("(no turns)\n");
+  if (!printed && !lines) out.push("(no turns)\n");
+  if (lines) out.push(LINE_LEGEND);
   out.push("\u0394 observed change \xB7 \u2248 read from the answer, a candidate explanation, not a verified reason \xB7 \u2934 the earlier question this reply answers");
   return out.join("\n");
+}
+function splitLineQuery(arg) {
+  const m = arg.trim().replace(/^@/, "").replace(/^["'`]|["'`]+$/g, "").match(/^(.+?):(\d+)(?:-(\d+))?(?::\d+)?:?$/);
+  if (!m || /^[a-z][a-z0-9+.-]*:\/\//i.test(m[1])) return null;
+  const from = Number(m[2]);
+  const to = Number(m[3] ?? m[2]);
+  return from >= 1 && to >= from ? { path: m[1], range: { from, to } } : null;
+}
+function parseLineRange(text3) {
+  const m = text3.trim().match(/^(\d+)(?:\s*-\s*(\d+))?$/);
+  if (!m) return null;
+  const from = Number(m[1]);
+  const to = Number(m[2] ?? m[1]);
+  return from >= 1 && to >= from ? { from, to } : null;
+}
+async function lineReport(artifact, hits, range) {
+  const file = filePathOf(artifact);
+  if (!file) throw new Error("a line range needs a file");
+  let text3;
+  try {
+    text3 = await fsp.readFile(file, "utf8");
+  } catch {
+    throw new Error(`cannot read ${file}: a line is looked up in the file as it is on disk`);
+  }
+  const all = text3.split(/\r?\n/);
+  if (all.length && all[all.length - 1] === "") all.pop();
+  if (range.from > all.length) throw new Error(`${file} has ${all.length} line${all.length === 1 ? "" : "s"}`);
+  const to = Math.min(range.to, all.length, range.from + LINE_SPAN_MAX - 1);
+  const lines = [];
+  const wanted = /* @__PURE__ */ new Map();
+  for (let n = range.from; n <= to; n++) {
+    const fact = { n, text: all[n - 1], status: isGenericLine(all[n - 1]) ? "generic" : "unrecorded", by: [] };
+    lines.push(fact);
+    if (fact.status !== "generic") (wanted.get(lineKey(fact.text)) ?? wanted.set(lineKey(fact.text), []).get(lineKey(fact.text))).push(fact);
+  }
+  const changes = hits.filter((x) => !readLike(x.touch.op));
+  const report = { from: range.from, to, total: all.length, lines, changes: changes.length, unread: 0, clipped: 0, capped: 0 };
+  const bySource = /* @__PURE__ */ new Map();
+  for (const h of changes) (bySource.get(h.sourceKey) ?? bySource.set(h.sourceKey, []).get(h.sourceKey)).push(h);
+  const sources = [...bySource.values()].sort((a, b) => b[0].session.mtime - a[0].session.mtime);
+  for (const skipped of sources.slice(LINE_SOURCES_MAX)) report.capped += skipped.length;
+  const memo = /* @__PURE__ */ new Map();
+  for (const group of sources.slice(0, LINE_SOURCES_MAX)) {
+    const p = await eventsOf(group[0].session.file).catch(() => null);
+    for (const h of group) {
+      const turn = p?.turns?.[h.turn.i];
+      if (!turn) {
+        report.unread++;
+        continue;
+      }
+      for (const tool of turn.tools) {
+        const mine = /* @__PURE__ */ new Set();
+        for (const o of tool.paths ?? []) {
+          const id2 = fileArtifact(o, p?.cwd)?.id;
+          if (id2 && await canonicalArtifact(id2, memo) === artifact) mine.add(o);
+        }
+        const wrote = mine.size ? writtenLines(tool, (o) => mine.has(o)) : null;
+        if (!wrote) continue;
+        if (callClipped(tool)) report.clipped++;
+        for (const key of new Set(wrote.map(lineKey))) for (const fact of wanted.get(key) ?? []) if (!fact.by.includes(h)) fact.by.push(h);
+      }
+    }
+  }
+  for (const fact of lines) {
+    if (!fact.by.length) continue;
+    fact.status = "written";
+    fact.by.sort((a, b) => hitTime(b).localeCompare(hitTime(a)));
+  }
+  return report;
+}
+async function resolveLineQuery(facts, arg, all) {
+  const whole = await resolveQuery(facts, arg, all);
+  const split = whole.path || whole.candidates.length ? null : splitLineQuery(arg);
+  if (!split) return { ...whole, range: null, asked: arg };
+  const part = await resolveQuery(facts, split.path, all);
+  return part.path || part.candidates.length || part.elsewhere ? { ...part, range: split.range, asked: split.path } : { ...whole, range: null, asked: arg };
+}
+async function renderWhyLines(facts, file, range, cache, limit, json) {
+  const { hits } = hitsFor(facts, file, true);
+  const report = await lineReport(file, hits, range);
+  return renderWhy(facts, file, lineHits(hits, report), 0, cache, limit, json, report);
+}
+function spans(ns) {
+  const out = [];
+  for (let i = 0; i < ns.length; i++) {
+    let j = i;
+    while (j + 1 < ns.length && ns[j + 1] === ns[j] + 1) j++;
+    out.push(j > i ? `${ns[i]}-${ns[j]}` : String(ns[i]));
+    i = j;
+  }
+  return out.join(", ");
+}
+function lineHead(label, r, turns) {
+  const count = (status) => r.lines.filter((l) => l.status === status).length;
+  const written = count("written");
+  const generic = count("generic");
+  const unrecorded = count("unrecorded");
+  const parts = [
+    `${written} written by ${turns} recorded turn${turns === 1 ? "" : "s"}`,
+    unrecorded ? `${unrecorded} with no recorded writer` : "",
+    generic ? `${generic} too generic to attribute` : ""
+  ].filter(Boolean);
+  const where = r.from === r.to ? `${r.from}` : `${r.from}-${r.to}`;
+  return `why ${label}:${where}  \xB7  ${r.lines.length} line${r.lines.length === 1 ? "" : "s"}: ${parts.join(", ")}`;
+}
+function lineTable(facts, r) {
+  const width = String(r.to).length;
+  const clipTo = (s, max) => {
+    const t = s.replace(/\t/g, "  ");
+    return t.length > max ? `${t.slice(0, max - 1)}\u2026` : t;
+  };
+  const out = r.lines.map((l) => {
+    const h = l.by[0];
+    const mark = l.status === "generic" ? "\xB7 too generic" : !h ? "\xB7 no recorded writer" : `\u2190 #${turnNumber(facts, h)} ${when(h.turn, h.session)} ${h.session.runner}${l.by.length > 1 ? `  (+${l.by.length - 1} earlier)` : ""}`;
+    return `  ${String(l.n).padStart(width)}  ${clipTo(l.text, 60).padEnd(60)}  ${mark}`;
+  });
+  const notes = [
+    r.to - r.from + 1 === LINE_SPAN_MAX && r.to < r.total ? `range cut to ${LINE_SPAN_MAX} lines` : "",
+    r.unread ? `${r.unread} change turn${r.unread === 1 ? "" : "s"} could not be read again (the session file is gone or no longer parses)` : "",
+    r.clipped ? `${r.clipped} long call${r.clipped === 1 ? "" : "s"} read only up to its first ${ARTIFACT_CALL_LIMIT} characters` : "",
+    r.capped ? `${r.capped} older change turn${r.capped === 1 ? "" : "s"} not read (the newest ${LINE_SOURCES_MAX} sessions are)` : ""
+  ].filter(Boolean);
+  const unrecorded = "typed by hand, produced by a command or a formatter, or written in a session that is not on this machine";
+  if (!r.changes) notes.push(`no recorded turn wrote or edited this file: ${unrecorded}`);
+  else if (r.lines.some((l) => l.status === "unrecorded")) notes.push(`no recorded writer: ${unrecorded}`);
+  return notes.length ? [...out, "", ...notes.map((n) => `  ${n}`)] : out;
+}
+function lineJson(facts, r) {
+  return {
+    from: r.from,
+    to: r.to,
+    fileLines: r.total,
+    changeTurns: r.changes,
+    unread: r.unread,
+    clipped: r.clipped,
+    capped: r.capped,
+    lines: r.lines.map((l) => ({
+      line: l.n,
+      text: l.text,
+      status: l.status,
+      writtenBy: l.by.map((h) => ({ session: h.session.id, turn: turnNumber(facts, h), at: h.turn.at ?? null }))
+    }))
+  };
 }
 function snippetAround(text3, needle, width = 70) {
   const at = text3.toLowerCase().indexOf(needle);
@@ -4157,15 +4363,18 @@ async function mcpCall(name, a) {
   if (name === "why_check") {
     const facts = await factsForCheck(false);
     const q = String(a.path ?? "");
-    const { path: file } = await resolveQuery(facts, q, false);
-    return renderCheck(facts, q, file, file ? hitsFor(facts, file, true).hits : [], false).text;
+    const { path: file, asked } = await resolveLineQuery(facts, q, false);
+    return renderCheck(facts, asked, file, file ? hitsFor(facts, file, true).hits : [], false).text;
   }
   if (name === "why_file") {
     const facts = await ensureFresh();
     const q = String(a.path ?? "");
-    const { path: file, candidates, elsewhere } = await resolveQuery(facts, q, false);
+    const { path: file, candidates, elsewhere, range: typed } = await resolveLineQuery(facts, q, false);
     if (!file) return candidates.length ? `${candidates.length} files match "${q}" \u2014 pick one:
 ${candidates.slice(0, 20).map((c) => `  ${c}`).join("\n")}` : elsewhere ? `no match in this workspace (${elsewhere} elsewhere)` : `no session touched ${q}`;
+    const range = typeof a.lines === "string" || typeof a.lines === "number" ? parseLineRange(String(a.lines)) : typed;
+    if (a.lines !== void 0 && !range) throw new Error('lines must be a line number or a range, "42" or "40-60"');
+    if (range) return renderWhyLines(facts, file, range, await loadCache(), Number(a.limit ?? 10) || 10, false);
     const { hits, readsHidden } = hitsFor(facts, file, a.include_read === true);
     return renderWhy(facts, file, hits, readsHidden, await loadCache(), Number(a.limit ?? 10) || 10, false);
   }
@@ -4178,7 +4387,7 @@ ${candidates.slice(0, 20).map((c) => `  ${c}`).join("\n")}` : elsewhere ? `no ma
   if (name === "recall_turn") return renderRecall(await ensureFresh(), String(a.session ?? ""), Number(a.turn ?? 0));
   throw new Error(`unknown tool: ${name}`);
 }
-var import_legacy_home, readLike, INDEX_VERSION, EXCERPT, HOME, FACT_FILE, CACHE_FILE, TEXT_FILE, TEXT_LINES, LEGACY_FILE, CONFIG_FILE, DSH_ROOT, PI_ROOT, CURSOR_ROOT, ROOTS, MEMORY_ROOTS, isMemoryFile, CANVAS_RECORDS, isCanvasFile, isSessionFile, strongest, clipLine, zstdInflate, ZSTD_MAX, zstdSkipped, metaLine, cursorCwdMemo, SLUG_WALK_LIMIT, claudeCwdMemo, shortHash, emptyFacts, emptyCache, emptyText, tmpFor, LOCK_FILE, LOCK_STALE_MS, loadFacts, loadCache, loadText, quiet, schemeOf, artifactsLine, allPaths, OP_MARK, EVIDENCE, oneSpaced, asStored, CHECK_FRESH_MS, refreshInBackground, vocabCache, TOPICS_FILE, TOPICS_VERSION, emptyTopics, loadTopics, turnKey, cleanForJudge, labelStatus, DOSSIERS_FILE, DOSSIERS_VERSION, emptyDossiers, loadDossiers, emptyDossier, DOSSIERS_LOCK, DOSSIERS_LOCK_WAIT_MS, dossierWrites, CLI_VERSION, MCP_TOOLS;
+var import_legacy_home, readLike, INDEX_VERSION, EXCERPT, HOME, FACT_FILE, CACHE_FILE, TEXT_FILE, TEXT_LINES, LEGACY_FILE, CONFIG_FILE, DSH_ROOT, PI_ROOT, CURSOR_ROOT, ROOTS, MEMORY_ROOTS, isMemoryFile, CANVAS_RECORDS, isCanvasFile, isSessionFile, strongest, clipLine, zstdInflate, ZSTD_MAX, zstdSkipped, metaLine, cursorCwdMemo, SLUG_WALK_LIMIT, claudeCwdMemo, shortHash, emptyFacts, emptyCache, emptyText, tmpFor, LOCK_FILE, LOCK_STALE_MS, loadFacts, loadCache, loadText, quiet, schemeOf, artifactsLine, allPaths, OP_MARK, EVIDENCE, LINE_SPAN_MAX, LINE_SOURCES_MAX, LINE_EVIDENCE, LINE_LEGEND, hitTime, lineHits, oneSpaced, asStored, CHECK_FRESH_MS, refreshInBackground, vocabCache, TOPICS_FILE, TOPICS_VERSION, emptyTopics, loadTopics, turnKey, cleanForJudge, labelStatus, DOSSIERS_FILE, DOSSIERS_VERSION, emptyDossiers, loadDossiers, emptyDossier, DOSSIERS_LOCK, DOSSIERS_LOCK_WAIT_MS, dossierWrites, CLI_VERSION, MCP_TOOLS;
 var init_lib = __esm({
   "cli/src/lib.ts"() {
     init_define_import_meta_env();
@@ -4190,7 +4399,9 @@ var init_lib = __esm({
     init_cursor_session();
     init_dsh_zstd();
     init_turn_insight();
+    init_shared();
     init_project();
+    init_lines();
     init_manifests();
     init_weft_canvas();
     readLike = (op) => op === "read" || op === "fetch" || op === "attach";
@@ -4278,6 +4489,12 @@ var init_lib = __esm({
       about: "inferred (a paragraph of the answer naming the file)",
       conclusion: "inferred (the answer's closing paragraph)"
     };
+    LINE_SPAN_MAX = 400;
+    LINE_SOURCES_MAX = 60;
+    LINE_EVIDENCE = "observed text match (a recorded write or edit put this exact line, indentation aside, into the file); not proof the line has stood unchanged since";
+    LINE_LEGEND = "\u2190 a recorded write or edit put this text into the file (matched without indentation). Where several turns wrote the same text the latest is named. It is not proof the line has stood unchanged since.";
+    hitTime = (h) => h.turn.at ?? new Date(h.session.mtime).toISOString();
+    lineHits = (hits, r) => hits.filter((h) => r.lines.some((l) => l.by.includes(h)));
     oneSpaced = (s) => s.replace(/\s+/g, " ");
     asStored = (word) => JSON.stringify(word).slice(1, -1);
     CHECK_FRESH_MS = 10 * 6e4;
@@ -4315,7 +4532,7 @@ var init_lib = __esm({
     CLI_VERSION = "0.5.3";
     MCP_TOOLS = [
       { name: "why_check", description: "Cheap first question before editing a file: does this artifact have any history in local agent sessions? One line; history true/false.", inputSchema: { type: "object", properties: { path: { type: "string", description: "file path (absolute or relative to cwd), URL, or arxiv:<id>" } }, required: ["path"] } },
-      { name: "why_file", description: "The turns across local Claude Code, Codex, Cursor, DeepSeek Harness, Pi and Weft sessions that touched a file, URL or paper: when, what changed (\u0394, observed), what was asked, what the answer said about it (\u2248, a candidate explanation, not a verified reason). Each hit carries a deep link.", inputSchema: { type: "object", properties: { path: { type: "string" }, include_read: { type: "boolean", description: "also list turns that only read it (default false)" }, limit: { type: "number", description: "max hits (default 10)" } }, required: ["path"] } },
+      { name: "why_file", description: "The turns across local Claude Code, Codex, Cursor, DeepSeek Harness, Pi and Weft sessions that touched a file, URL or paper: when, what changed (\u0394, observed), what was asked, what the answer said about it (\u2248, a candidate explanation, not a verified reason). Each hit carries a deep link.", inputSchema: { type: "object", properties: { path: { type: "string" }, lines: { type: "string", description: 'a line or a range of the file as it is on disk now, "42" or "40-60": names the recorded turns whose write or edit put that exact text into the file (a text match, not proof the line has stood unchanged since)' }, include_read: { type: "boolean", description: "also list turns that only read it (default false)" }, limit: { type: "number", description: "max hits (default 10)" } }, required: ["path"] } },
       { name: "find", description: "Where these exact words were asked (Q), answered (A) or attached (M) across local sessions, canvases and the memories Claude Code and Codex keep for themselves. Exact, case-insensitive match; every hit is a verbatim snippet with a pointer. When no turn says a phrase of several words, the turns that say every one of its words are listed instead, marked as such.", inputSchema: { type: "object", properties: { phrase: { type: "string" }, in: { type: "string", enum: ["q", "a", "m", "all"] }, limit: { type: "number" } }, required: ["phrase"] } },
       { name: "recall_turn", description: "One turn in full \u2014 the question, the answer, the tool calls with their diffs \u2014 by session id (or prefix) and turn number as shown by why_file.", inputSchema: { type: "object", properties: { session: { type: "string" }, turn: { type: "number" } }, required: ["session", "turn"] } }
     ];
@@ -6407,9 +6624,10 @@ async function runIndexCli() {
     ensureFresh: ensureFresh2,
     artifactsLine: artifactsLine2,
     summarize: summarize2,
-    resolveQuery: resolveQuery2,
+    resolveLineQuery: resolveLineQuery2,
     hitsFor: hitsFor2,
     renderWhy: renderWhy2,
+    renderWhyLines: renderWhyLines2,
     findWithWords: findWithWords2,
     memoriesJson: memoriesJson2,
     suggestJson: suggestJson2,
@@ -6841,6 +7059,8 @@ ${log.join("").trim()}`);
   weft index [--full] [--canvas <dir>]       build or refresh the index (--canvas: also read canvas backups in <dir>, remembered)
   weft why <path> [--include-read] [--all] [--limit N] [--json]
                                                    the turns that touched a file, and what they said
+  weft why <path>:<line>[-<line>] [--all] [--limit N] [--json]
+                                                   the recorded turns that wrote the text now on those lines (a text match against the file on disk)
   weft why --check <path> [--fresh] [--json]  one line: is there history here? exit 0 yes, 1 no (cheap; refreshes only a stale index)
   weft find "<phrase>" [--in q|a|m] [--limit N] [--json]
                                                    the turns where those words were asked (Q), answered (A) or attached (M)
@@ -6983,9 +7203,9 @@ ${log.join("").trim()}`);
         console.error("no index yet \u2014 run: weft index");
         process.exit(1);
       }
-      const { path: file } = await resolveQuery2(facts, args2[0], flag("all"));
+      const { path: file, asked } = await resolveLineQuery2(facts, args2[0], flag("all"));
       const hits = file ? hitsFor2(facts, file, true).hits : [];
-      const r = renderCheck2(facts, args2[0], file, hits, flag("json"));
+      const r = renderCheck2(facts, asked, file, hits, flag("json"));
       console.log(r.text);
       process.exit(r.has ? 0 : 1);
     }
@@ -6999,7 +7219,7 @@ ${log.join("").trim()}`);
         console.error("no index yet \u2014 run: weft index");
         process.exit(1);
       }
-      const { path: file, candidates, elsewhere } = await resolveQuery2(facts, args2[0], flag("all"));
+      const { path: file, candidates, elsewhere, range } = await resolveLineQuery2(facts, args2[0], flag("all"));
       if (!file) {
         if (candidates.length === 0) {
           console.log(elsewhere ? `why ${args2[0]}  \xB7  no match in this workspace (${elsewhere} elsewhere, --all to include)` : `why ${args2[0]}  \xB7  no session touched this file`);
@@ -7008,6 +7228,15 @@ ${log.join("").trim()}`);
         console.log(`${candidates.length} files match "${args2[0]}" \u2014 pick one:
 `);
         for (const c of candidates.slice(0, 20)) console.log(`  ${c}`);
+        return;
+      }
+      if (range) {
+        try {
+          console.log(await renderWhyLines2(facts, file, range, await loadCache2(), Number(value("limit") ?? 10) || 10, flag("json")));
+        } catch (err) {
+          console.error(err instanceof Error ? err.message : String(err));
+          process.exit(1);
+        }
         return;
       }
       const { hits, readsHidden } = hitsFor2(facts, file, flag("include-read"));

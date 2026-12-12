@@ -62,6 +62,7 @@ For native Harness queries and their release status, see the [DeepSeek Harness p
 |---|---|
 | `weft index [--full] [--canvas <dir>]` | Build or refresh the index; optionally remember a canvas-backup directory |
 | `weft why <path> [--include-read] [--all] [--limit N] [--json]` | Show turns that touched a file, URL, or paper |
+| `weft why <path>:<line>[-<line>] [--all] [--limit N] [--json]` | Name the recorded turns that wrote the text now on those lines of the file (a text match against the file on disk) |
 | `weft why --check <path> [--fresh] [--json]` | Cheap check for whether an artifact has history |
 | `weft find "<phrase>" [--in q\|a\|m] [--limit N] [--json]` | Exact, case-insensitive search across questions, answers, or materials. When no turn says a phrase of several words, the turns where one question, answer, or material says every word are listed separately, closest together first |
 | `weft recall <session> <n>` | Print one turn in full |
@@ -78,7 +79,7 @@ For native Harness queries and their release status, see the [DeepSeek Harness p
 | Tool | Arguments | Returns |
 |---|---|---|
 | `why_check` | `path` | One-line history yes/no check |
-| `why_file` | `path`, optional `include_read`, `limit` | Matching turns and observed file changes |
+| `why_file` | `path`, optional `lines` (`"42"` or `"40-60"`), `include_read`, `limit` | Matching turns and observed file changes; with `lines`, the turns that wrote the text now on those lines |
 | `find` | `phrase`, optional `in`, `limit` | Exact matches in questions (`q`), answers (`a`), materials (`m`), or all three; with no exact match, the turns that say every word of the phrase, marked as such |
 | `recall_turn` | `session`, `turn` | Full question, answer, and tool trail for one turn |
 
@@ -92,6 +93,7 @@ For native Harness queries and their release status, see the [DeepSeek Harness p
 | `Δ` | Observed edit or write from a tool call |
 | `≈` | Candidate explanation inferred from the answer; not a verified fact |
 | `↗` | Pointer back to the source turn or canvas node |
+| `←` | In a line query: a recorded write or edit put this line's text into the file |
 
 A Cursor agent transcript records tool calls without their results and has no per-message clock. `Δ` is read from the call itself (the patch, the replaced string, the written file), so an edit that failed is listed like one that succeeded; the time shown is the client's minute stamp on the question; a deleted file is not listed. The workspace is the one named by the project folder's `.workspace-trusted` file; without it, the folder name is matched against existing directories and used only when exactly one fits (not on Windows), and failing that a path the transcript touched stands in. A transcript that answers none of these is indexed without a workspace.
 
@@ -107,6 +109,22 @@ claude-code  ✏️ edit  Q: Can the API detect vision support?
 ```
 
 Add `--include-read` when read-only touches also matter. Use `--all` to remove the default result cap.
+
+### Find the turn that wrote a line
+
+```bash
+weft why src/lib/api.ts:42
+weft why src/lib/api.ts:40-60
+```
+
+The file is read as it is on disk now. For each line in the range, Weft reads again the recorded sessions that changed the file and names the turn whose write or edit carried that exact text, indentation aside. Where several turns wrote the same text, the latest is named and the earlier ones are counted. Below the line table are the same turn blocks as `weft why <path>`, each marked with the lines it wrote (`←`).
+
+This is a text match, not a blame:
+
+- It does not prove the line has stood unchanged since that turn.
+- Lines with fewer than three letters or digits (a blank line, `}`) and bare keywords are too common to pin on one turn and are not attributed.
+- A line with no recorded writer was typed by hand, produced by a command or a formatter, or written in a session that is not on this machine.
+- A range is cut to 400 lines, only the 60 most recent sessions that changed the file are read, and a call longer than 32,000 characters is read up to that point. The answer says so whenever one of these applies, and counts the change turns whose session file could not be read again.
 
 ### Find where a concept appeared
 

@@ -34,6 +34,7 @@ description: 把当前 Claude Code 会话在 Weft 中打开（桌面版直连；
 ```bash
 weft why --check src/lib/api.ts  # 一行：有没有历史（exit 0 有 / 1 无），改文件前先问
 weft why src/lib/api.ts          # 哪几轮动过这个文件、改了什么、当时说了什么
+weft why src/lib/api.ts:40-60    # 这几行现在的文字是哪几轮写进去的（文本比对，不证明此后没变过）
 weft why arxiv:2506.07962        # 论文、URL、画布附件名都是合法对象
 weft find "surrogate gradient"   # 在哪几轮被问过（Q）或说过（≈），精确匹配
 weft recall <session> <n>        # 把某一轮完整摊开

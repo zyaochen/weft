@@ -42,8 +42,9 @@ import { PiSessionCollector } from '../../src/lib/adapters/pi-session';
 import { CursorSessionCollector, cursorOriginOf, cursorSlugOf, cursorTrustFile, cursorTrustedWorkspace } from '../../src/lib/adapters/cursor-session';
 import { decompressZstdFrames } from '../../src/lib/adapters/dsh-zstd';
 import { conclusionOf } from '../../src/lib/turn-insight';
-import type { RunnerTurn } from '../../src/lib/adapters/shared';
-import { sessionToEvents, deriveTouches, absolutePath, fileUri, filePathOf, urlArtifact, arxivArtifact, type ProjectableSession } from '../../src/lib/events/project';
+import { ARTIFACT_CALL_LIMIT, type RunnerTurn } from '../../src/lib/adapters/shared';
+import { sessionToEvents, deriveTouches, absolutePath, fileUri, filePathOf, fileArtifact, urlArtifact, arxivArtifact, type ProjectableSession } from '../../src/lib/events/project';
+import { writtenLines, callClipped, lineKey, isGenericLine } from '../../src/lib/events/lines';
 import type { Locator } from '../../src/lib/events/types';
 import { MANIFESTS } from '../../src/lib/events/manifests';
 import { canvasToEvents, isCanvasBackup } from '../../src/lib/adapters/weft-canvas';
@@ -930,7 +931,7 @@ function turnNumber(facts: FactIndex, h: { session: FactSession; sourceKey: stri
   return (fragmentsOf(facts, h.session.id).find((f) => f.key === h.sourceKey)?.offset ?? 0) + h.turn.i;
 }
 
-async function renderWhy(facts: FactIndex, file: string, hits: Hit[], readsHidden: number, cache: CacheIndex, limit: number, json: boolean): Promise<string> {
+async function renderWhy(facts: FactIndex, file: string, hits: Hit[], readsHidden: number, cache: CacheIndex, limit: number, json: boolean, lines?: LineReport): Promise<string> {
   const out: string[] = [];
   const bySession = new Map<string, Hit[]>();
   for (const h of hits) (bySession.get(h.session.id) ?? bySession.set(h.session.id, []).get(h.session.id)!).push(h);
@@ -943,7 +944,9 @@ async function renderWhy(facts: FactIndex, file: string, hits: Hit[], readsHidde
 
   if (json) {
     out.push(JSON.stringify({
-      artifact: file, file: filePathOf(file), turns: hits.length, sessions: bySession.size, readsHidden, evidence: EVIDENCE,
+      artifact: file, file: filePathOf(file), turns: hits.length, sessions: bySession.size, readsHidden,
+      evidence: lines ? { ...EVIDENCE, lines: LINE_EVIDENCE } : EVIDENCE,
+      ...(lines ? { lines: lineJson(facts, lines) } : {}),
       hits: [...shown].map((h) => {
         const c = interp(h);
         return {
@@ -960,12 +963,15 @@ async function renderWhy(facts: FactIndex, file: string, hits: Hit[], readsHidde
 
   const label = await displayOf(file, facts.names);
   const n = hits.length;
-  const head = `why ${label}  ·  ${n} turn${n === 1 ? '' : 's'} in ${bySession.size} session${bySession.size === 1 ? '' : 's'}`;
+  const head = lines
+    ? lineHead(label, lines, n)
+    : `why ${label}  ·  ${n} turn${n === 1 ? '' : 's'} in ${bySession.size} session${bySession.size === 1 ? '' : 's'}`;
   const notes = [
     readsHidden ? `${readsHidden} read${readsHidden === 1 ? '' : 's'} hidden, --include-read` : '',
     n > limit ? `showing ${limit}, --limit for more` : '',
   ].filter(Boolean);
   out.push(`${head}${notes.length ? `  (${notes.join('; ')})` : ''}\n`);
+  if (lines) out.push(...lineTable(facts, lines), '');
   let printed = 0;
   for (const g of groups) {
     const mine = g.filter((h) => shown.has(h));
@@ -978,6 +984,8 @@ async function renderWhy(facts: FactIndex, file: string, hits: Hit[], readsHidde
       out.push(`  ${when(h.turn, s)}  ${OP_MARK[h.touch.op]}  #${turnNumber(facts, h)}${where ? `  ${where}` : ''}  ${openLink(h)}`);
       out.push(`    Q: ${h.turn.q}${c.p ? `   ⤴ ${c.p}` : ''}`);
       if (h.touch.d) out.push(`    Δ ${h.touch.d}`);
+      const wrote = lines?.lines.filter((l) => l.by.includes(h)).map((l) => l.n);
+      if (wrote?.length) out.push(`    ← ${wrote.length === 1 ? 'line' : 'lines'} ${spans(wrote)}`);
       const about = c.m?.[file];
       if (about) out.push(`    ≈ ${about}`);
       else if (c.c) out.push(`    ≈ ${c.c}   (closing line)`);
@@ -985,9 +993,188 @@ async function renderWhy(facts: FactIndex, file: string, hits: Hit[], readsHidde
     }
     out.push('');
   }
-  if (!printed) out.push('(no turns)\n');
+  if (!printed && !lines) out.push('(no turns)\n');
+  if (lines) out.push(LINE_LEGEND);
   out.push('Δ observed change · ≈ read from the answer, a candidate explanation, not a verified reason · ⤴ the earlier question this reply answers');
   return out.join('\n');
+}
+
+// ─── why, by line ────────────────────────────────────────────────────
+//
+// `why <path>:<line>` asks a narrower question than `why <path>`: which
+// recorded turn wrote the text that stands on this line now. The index
+// keeps only the first differing line of a change, so the answer is read
+// off the source sessions again, on demand: only the ones that changed
+// this file, newest first.
+
+const LINE_SPAN_MAX = 400;
+const LINE_SOURCES_MAX = 60;
+const LINE_EVIDENCE = 'observed text match (a recorded write or edit put this exact line, indentation aside, into the file); not proof the line has stood unchanged since';
+const LINE_LEGEND = '← a recorded write or edit put this text into the file (matched without indentation). Where several turns wrote the same text the latest is named. It is not proof the line has stood unchanged since.';
+
+interface LineRange { from: number; to: number }
+interface LineFact { n: number; text: string; status: 'written' | 'generic' | 'unrecorded'; /** the turns that wrote this text, newest first */ by: Hit[] }
+interface LineReport {
+  from: number; to: number; total: number; lines: LineFact[];
+  /** recorded turns that wrote or edited the file at all */
+  changes: number;
+  /** change turns whose source session could not be read again */
+  unread: number;
+  /** change calls the adapter kept only the head of */
+  clipped: number;
+  /** change turns left unread: more sources than one query reads */
+  capped: number;
+}
+
+/** `path:12`, `path:12-40`, `path:12:7` (a column is ignored) → the path
+ *  and the range. Asked only after the argument failed to resolve as typed. */
+function splitLineQuery(arg: string): { path: string; range: LineRange } | null {
+  const m = arg.trim().replace(/^@/, '').replace(/^["'`]|["'`]+$/g, '').match(/^(.+?):(\d+)(?:-(\d+))?(?::\d+)?:?$/);
+  // a URL's port is not a line
+  if (!m || /^[a-z][a-z0-9+.-]*:\/\//i.test(m[1])) return null;
+  const from = Number(m[2]); const to = Number(m[3] ?? m[2]);
+  return from >= 1 && to >= from ? { path: m[1], range: { from, to } } : null;
+}
+
+/** `12`, `12-40` — the MCP tool's `lines` argument. */
+function parseLineRange(text: string): LineRange | null {
+  const m = text.trim().match(/^(\d+)(?:\s*-\s*(\d+))?$/);
+  if (!m) return null;
+  const from = Number(m[1]); const to = Number(m[2] ?? m[1]);
+  return from >= 1 && to >= from ? { from, to } : null;
+}
+
+const hitTime = (h: Hit): string => h.turn.at ?? new Date(h.session.mtime).toISOString();
+
+/** For each line of the range as the file reads NOW: the recorded turns
+ *  whose write or edit carried that text. `hits` are the file's change
+ *  turns (see hitsFor). Throws when the file cannot be read or the range
+ *  starts past its end. */
+async function lineReport(artifact: string, hits: Hit[], range: LineRange): Promise<LineReport> {
+  const file = filePathOf(artifact);
+  if (!file) throw new Error('a line range needs a file');
+  let text: string;
+  try { text = await fsp.readFile(file, 'utf8'); } catch { throw new Error(`cannot read ${file}: a line is looked up in the file as it is on disk`); }
+  const all = text.split(/\r?\n/);
+  if (all.length && all[all.length - 1] === '') all.pop();
+  if (range.from > all.length) throw new Error(`${file} has ${all.length} line${all.length === 1 ? '' : 's'}`);
+  const to = Math.min(range.to, all.length, range.from + LINE_SPAN_MAX - 1);
+  const lines: LineFact[] = [];
+  const wanted = new Map<string, LineFact[]>();
+  for (let n = range.from; n <= to; n++) {
+    const fact: LineFact = { n, text: all[n - 1], status: isGenericLine(all[n - 1]) ? 'generic' : 'unrecorded', by: [] };
+    lines.push(fact);
+    if (fact.status !== 'generic') (wanted.get(lineKey(fact.text)) ?? wanted.set(lineKey(fact.text), []).get(lineKey(fact.text))!).push(fact);
+  }
+  const changes = hits.filter((x) => !readLike(x.touch.op));
+  const report: LineReport = { from: range.from, to, total: all.length, lines, changes: changes.length, unread: 0, clipped: 0, capped: 0 };
+  const bySource = new Map<string, Hit[]>();
+  for (const h of changes) (bySource.get(h.sourceKey) ?? bySource.set(h.sourceKey, []).get(h.sourceKey)!).push(h);
+  const sources = [...bySource.values()].sort((a, b) => b[0].session.mtime - a[0].session.mtime);
+  for (const skipped of sources.slice(LINE_SOURCES_MAX)) report.capped += skipped.length;
+  const memo = new Map<string, string>();
+  for (const group of sources.slice(0, LINE_SOURCES_MAX)) {
+    const p = await eventsOf(group[0].session.file).catch(() => null);
+    for (const h of group) {
+      const turn = p?.turns?.[h.turn.i];
+      if (!turn) { report.unread++; continue; }
+      for (const tool of turn.tools) {
+        // the same spelling the index gave this file: resolved against the session's cwd, then made canonical
+        const mine = new Set<string>();
+        for (const o of tool.paths ?? []) {
+          const id = fileArtifact(o, p?.cwd)?.id;
+          if (id && await canonicalArtifact(id, memo) === artifact) mine.add(o);
+        }
+        const wrote = mine.size ? writtenLines(tool, (o) => mine.has(o)) : null;
+        if (!wrote) continue;
+        if (callClipped(tool)) report.clipped++;
+        for (const key of new Set(wrote.map(lineKey))) for (const fact of wanted.get(key) ?? []) if (!fact.by.includes(h)) fact.by.push(h);
+      }
+    }
+  }
+  for (const fact of lines) {
+    if (!fact.by.length) continue;
+    fact.status = 'written';
+    fact.by.sort((a, b) => hitTime(b).localeCompare(hitTime(a)));
+  }
+  return report;
+}
+
+/** The turns a line report names, each once, in the order hitsFor gave them. */
+const lineHits = (hits: Hit[], r: LineReport): Hit[] => hits.filter((h) => r.lines.some((l) => l.by.includes(h)));
+
+/** resolveQuery, then — only when the argument names nothing as typed —
+ *  the same with a trailing `:line` taken off. `asked` is the path part
+ *  of the argument: the argument itself unless a line was taken off it. */
+async function resolveLineQuery(facts: FactIndex, arg: string, all: boolean): Promise<Awaited<ReturnType<typeof resolveQuery>> & { range: LineRange | null; asked: string }> {
+  const whole = await resolveQuery(facts, arg, all);
+  const split = whole.path || whole.candidates.length ? null : splitLineQuery(arg);
+  if (!split) return { ...whole, range: null, asked: arg };
+  const part = await resolveQuery(facts, split.path, all);
+  return part.path || part.candidates.length || part.elsewhere ? { ...part, range: split.range, asked: split.path } : { ...whole, range: null, asked: arg };
+}
+
+/** `why <path>:<lines>`: the line table, then the turns it names. */
+async function renderWhyLines(facts: FactIndex, file: string, range: LineRange, cache: CacheIndex, limit: number, json: boolean): Promise<string> {
+  const { hits } = hitsFor(facts, file, true);
+  const report = await lineReport(file, hits, range);
+  return renderWhy(facts, file, lineHits(hits, report), 0, cache, limit, json, report);
+}
+
+/** 3, 4, 5, 9 → "3-5, 9" */
+function spans(ns: number[]): string {
+  const out: string[] = [];
+  for (let i = 0; i < ns.length; i++) {
+    let j = i;
+    while (j + 1 < ns.length && ns[j + 1] === ns[j] + 1) j++;
+    out.push(j > i ? `${ns[i]}-${ns[j]}` : String(ns[i]));
+    i = j;
+  }
+  return out.join(', ');
+}
+
+function lineHead(label: string, r: LineReport, turns: number): string {
+  const count = (status: LineFact['status']): number => r.lines.filter((l) => l.status === status).length;
+  const written = count('written'); const generic = count('generic'); const unrecorded = count('unrecorded');
+  const parts = [
+    `${written} written by ${turns} recorded turn${turns === 1 ? '' : 's'}`,
+    unrecorded ? `${unrecorded} with no recorded writer` : '',
+    generic ? `${generic} too generic to attribute` : '',
+  ].filter(Boolean);
+  const where = r.from === r.to ? `${r.from}` : `${r.from}-${r.to}`;
+  return `why ${label}:${where}  ·  ${r.lines.length} line${r.lines.length === 1 ? '' : 's'}: ${parts.join(', ')}`;
+}
+
+function lineTable(facts: FactIndex, r: LineReport): string[] {
+  const width = String(r.to).length;
+  const clipTo = (s: string, max: number): string => { const t = s.replace(/\t/g, '  '); return t.length > max ? `${t.slice(0, max - 1)}…` : t; };
+  const out = r.lines.map((l) => {
+    const h = l.by[0];
+    const mark = l.status === 'generic' ? '· too generic'
+      : !h ? '· no recorded writer'
+      : `← #${turnNumber(facts, h)} ${when(h.turn, h.session)} ${h.session.runner}${l.by.length > 1 ? `  (+${l.by.length - 1} earlier)` : ''}`;
+    return `  ${String(l.n).padStart(width)}  ${clipTo(l.text, 60).padEnd(60)}  ${mark}`;
+  });
+  const notes = [
+    r.to - r.from + 1 === LINE_SPAN_MAX && r.to < r.total ? `range cut to ${LINE_SPAN_MAX} lines` : '',
+    r.unread ? `${r.unread} change turn${r.unread === 1 ? '' : 's'} could not be read again (the session file is gone or no longer parses)` : '',
+    r.clipped ? `${r.clipped} long call${r.clipped === 1 ? '' : 's'} read only up to its first ${ARTIFACT_CALL_LIMIT} characters` : '',
+    r.capped ? `${r.capped} older change turn${r.capped === 1 ? '' : 's'} not read (the newest ${LINE_SOURCES_MAX} sessions are)` : '',
+  ].filter(Boolean);
+  const unrecorded = 'typed by hand, produced by a command or a formatter, or written in a session that is not on this machine';
+  if (!r.changes) notes.push(`no recorded turn wrote or edited this file: ${unrecorded}`);
+  else if (r.lines.some((l) => l.status === 'unrecorded')) notes.push(`no recorded writer: ${unrecorded}`);
+  return notes.length ? [...out, '', ...notes.map((n) => `  ${n}`)] : out;
+}
+
+function lineJson(facts: FactIndex, r: LineReport): unknown {
+  return {
+    from: r.from, to: r.to, fileLines: r.total, changeTurns: r.changes, unread: r.unread, clipped: r.clipped, capped: r.capped,
+    lines: r.lines.map((l) => ({
+      line: l.n, text: l.text, status: l.status,
+      writtenBy: l.by.map((h) => ({ session: h.session.id, turn: turnNumber(facts, h), at: h.turn.at ?? null })),
+    })),
+  };
 }
 
 // ─── find ────────────────────────────────────────────────────────────
@@ -1677,7 +1864,7 @@ async function memoriesJson(): Promise<MemoryFileJson[]> {
 const CLI_VERSION = '0.5.3';
 const MCP_TOOLS = [
   { name: 'why_check', description: 'Cheap first question before editing a file: does this artifact have any history in local agent sessions? One line; history true/false.', inputSchema: { type: 'object', properties: { path: { type: 'string', description: 'file path (absolute or relative to cwd), URL, or arxiv:<id>' } }, required: ['path'] } },
-  { name: 'why_file', description: 'The turns across local Claude Code, Codex, Cursor, DeepSeek Harness, Pi and Weft sessions that touched a file, URL or paper: when, what changed (Δ, observed), what was asked, what the answer said about it (≈, a candidate explanation, not a verified reason). Each hit carries a deep link.', inputSchema: { type: 'object', properties: { path: { type: 'string' }, include_read: { type: 'boolean', description: 'also list turns that only read it (default false)' }, limit: { type: 'number', description: 'max hits (default 10)' } }, required: ['path'] } },
+  { name: 'why_file', description: 'The turns across local Claude Code, Codex, Cursor, DeepSeek Harness, Pi and Weft sessions that touched a file, URL or paper: when, what changed (Δ, observed), what was asked, what the answer said about it (≈, a candidate explanation, not a verified reason). Each hit carries a deep link.', inputSchema: { type: 'object', properties: { path: { type: 'string' }, lines: { type: 'string', description: 'a line or a range of the file as it is on disk now, "42" or "40-60": names the recorded turns whose write or edit put that exact text into the file (a text match, not proof the line has stood unchanged since)' }, include_read: { type: 'boolean', description: 'also list turns that only read it (default false)' }, limit: { type: 'number', description: 'max hits (default 10)' } }, required: ['path'] } },
   { name: 'find', description: 'Where these exact words were asked (Q), answered (A) or attached (M) across local sessions, canvases and the memories Claude Code and Codex keep for themselves. Exact, case-insensitive match; every hit is a verbatim snippet with a pointer. When no turn says a phrase of several words, the turns that say every one of its words are listed instead, marked as such.', inputSchema: { type: 'object', properties: { phrase: { type: 'string' }, in: { type: 'string', enum: ['q', 'a', 'm', 'all'] }, limit: { type: 'number' } }, required: ['phrase'] } },
   { name: 'recall_turn', description: 'One turn in full — the question, the answer, the tool calls with their diffs — by session id (or prefix) and turn number as shown by why_file.', inputSchema: { type: 'object', properties: { session: { type: 'string' }, turn: { type: 'number' } }, required: ['session', 'turn'] } },
 ];
@@ -1686,14 +1873,18 @@ async function mcpCall(name: string, a: Record<string, unknown>): Promise<string
   if (name === 'why_check') {
     const facts = await factsForCheck(false);
     const q = String(a.path ?? '');
-    const { path: file } = await resolveQuery(facts, q, false);
-    return renderCheck(facts, q, file, file ? hitsFor(facts, file, true).hits : [], false).text;
+    // a check answers for the file, whatever line the path carried
+    const { path: file, asked } = await resolveLineQuery(facts, q, false);
+    return renderCheck(facts, asked, file, file ? hitsFor(facts, file, true).hits : [], false).text;
   }
   if (name === 'why_file') {
     const facts = await ensureFresh();
     const q = String(a.path ?? '');
-    const { path: file, candidates, elsewhere } = await resolveQuery(facts, q, false);
+    const { path: file, candidates, elsewhere, range: typed } = await resolveLineQuery(facts, q, false);
     if (!file) return candidates.length ? `${candidates.length} files match "${q}" — pick one:\n${candidates.slice(0, 20).map((c) => `  ${c}`).join('\n')}` : elsewhere ? `no match in this workspace (${elsewhere} elsewhere)` : `no session touched ${q}`;
+    const range = typeof a.lines === 'string' || typeof a.lines === 'number' ? parseLineRange(String(a.lines)) : typed;
+    if (a.lines !== undefined && !range) throw new Error('lines must be a line number or a range, "42" or "40-60"');
+    if (range) return renderWhyLines(facts, file, range, await loadCache(), Number(a.limit ?? 10) || 10, false);
     const { hits, readsHidden } = hitsFor(facts, file, a.include_read === true);
     return renderWhy(facts, file, hits, readsHidden, await loadCache(), Number(a.limit ?? 10) || 10, false);
   }
@@ -1728,6 +1919,8 @@ export {
   hitsFor,
   when,
   renderWhy,
+  resolveLineQuery,
+  renderWhyLines,
   findHits,
   findWithWords,
   renderFind,
