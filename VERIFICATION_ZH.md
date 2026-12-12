@@ -44,7 +44,7 @@
 | `verify-canvas-bridge.mjs` | 实时画布桥接：token 文件权限、未授权与外部来源拒绝、分支与引用编辑、幂等重放、版本冲突、撤销、写回、刷新后关闭 | 通过：27/27 |
 | `verify-multi-agent.mjs` | 两个宿主从同一版本同时改一张画布：恰好一个成功，另一个收到 `REVISION_CONFLICT`；兄弟分支互不可见；下游过期回答进入队列 | 通过：16/16 |
 | `verify-workspace-cli.mjs` | 公开 workspace CLI，纯图入口与统一入口，大小与结构限制 | 通过：308/308 |
-| `verify-workspace-ui.mjs` | 构建 UI 中的 workspace 往返：刷新、重复导入、冲突拒绝、跨标签页保存 | 通过：36/36 |
+| `verify-workspace-ui.mjs` | 构建 UI 中的 workspace 往返：刷新、重复导入、冲突拒绝、跨标签页保存；英文界面下面板不含中文文案 | 通过：38/38 |
 | `verify-hydration-ui.mjs` | 延迟读取与注入 IndexedDB 读取失败下的项目加载；已存数据不会被空项目替换 | 通过：13/13 |
 
 `verify-hydration-ui.mjs` 通过，表示数据保护相关检查通过，不代表页面没有报错：注入的失败会传到并非都会捕获它的调用方，所以运行记录里有预期内的 `pageerror`。

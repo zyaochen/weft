@@ -116,7 +116,7 @@ and [Versions and replay](docs/guides/versions-replay.md).
 
 - **Agent nodes**: pick Codex or Claude Code in the model menu; the agent works in the canvas directory and the node records the files it changed.
 - **Sessions as graphs**: local Claude Code, Codex, Cursor, DeepSeek Harness and Pi sessions open as a live mirror you can prune, branch and condense; the original session file is never rewritten. `/weft` in Claude Code (`$weft` in Codex) opens the current session.
-- **A terminal agent edits the canvas**: `weft setup skill --apply` installs the Skill; in the host handoff panel (bottom right) tick **允许本机 Agent 编辑此画布** ("allow local agents to edit this canvas"; this panel is not translated yet). Concurrent writers get `REVISION_CONFLICT` and reread instead of overwriting.
+- **A terminal agent edits the canvas**: `weft setup skill --apply` installs the Skill; in the host handoff panel (bottom right) tick **Let local agents edit this canvas**. Concurrent writers get `REVISION_CONFLICT` and reread instead of overwriting.
 - **Why layer**: `weft why src/lib/api.ts` lists the turns that touched a file; `weft mcp` offers the same lookups as a read-only MCP server.
 
 See [Session Atlas](docs/guides/session-atlas.md), [Why layer](docs/guides/why-layer.md) and [cli/README.md](cli/README.md).
@@ -143,7 +143,6 @@ Optional pieces:
 - The preview and receipts cover the input the canvas compiles, not provider-side state; with an agent runner, the agent runtime's own system prompt is not in the preview.
 - Canvases and receipts live in the browser profile you used; there is no sync or account. Back up with **Export backup (.json)**.
 - Desktop installers on [Releases](https://github.com/zyaochen/weft/releases) are unsigned. On macOS the app is ad-hoc signed and not notarized: the first launch is blocked until you allow it under System Settings → Privacy & Security → Open Anyway, and in-app updates may fail to install, so download new versions from Releases. Windows SmartScreen asks once (More info → Run anyway).
-- The host handoff panel is Chinese-only; the rest of the UI is English and Chinese.
 - Session mirrors read the on-disk formats of Claude Code, Codex, Cursor, DeepSeek Harness and Pi as observed; a format change in those tools can break the mirror until the reader is updated.
 - A Cursor agent transcript records tool calls without their results and has no per-message clock: a call that failed reads like one that succeeded, times come from the client's minute stamp on each question, a deleted file is not listed as a change, and the Atlas cannot resume the transcript in a terminal.
 - The browser acceptance scripts that need no model run on macOS by hand and nightly on Linux in CI; Windows is not covered. What was run, and what it does not establish, is in [VERIFICATION.md](VERIFICATION.md).

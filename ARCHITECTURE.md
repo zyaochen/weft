@@ -206,7 +206,7 @@ canvas preview compares the current graph with the imported working graph.
 
 1. On the canvas: ask, follow up, branch, attach material, wire references; edit
    the graph until the structure is right.
-2. Open **宿主交接 (Host handoff)**, pick the target node and host, compile, read
+2. Open **Host handoff**, pick the target node and host, compile, read
    the full preview (messages, images, hashes, warnings) and download
    `.handoff.json`.
 3. Give the file to a trusted host agent; it runs in whatever isolation it
@@ -221,8 +221,8 @@ canvas preview compares the current graph with the imported working graph.
 To skip passing files around, let a local agent edit the open canvas directly:
 
 1. Start the local server with `weft serve` (from source: `npm run server`) and open the canvas in a browser.
-2. Open **宿主交接 (Host handoff)** and tick **允许本机 Agent 编辑此画布 (allow
-   local agents to edit this canvas)**. A green dot appears next to the button.
+2. Open **Host handoff** and tick **Let local agents edit this canvas**. A
+   green dot appears next to the button.
 3. In a project with the Skill installed, ask the agent in plain language, e.g.
    "on the review canvas, branch off the root question to ask …, wire the
    evidence node in as a reference, then answer it". The agent runs
@@ -269,7 +269,7 @@ weft graph workspace-init --graph /absolute/canvas.weft.json --out /absolute/can
 weft graph workspace-inspect --workspace /absolute/canvas.workspace.json
 ```
 
-Prefer **导出 CLI 工作副本 (Export CLI workspace)** in the Host handoff panel.
+Prefer **Export CLI workspace** in the Host handoff panel.
 `workspace-init` is the alternative for a self-contained native export with a
 real `projectId`; do not invent one. All attachment content must be inline. Init
 can clear a leftover `contentInVault` marker on fully hydrated native
@@ -357,8 +357,8 @@ nonempty host labels rather than enforcing that list. The installer option is
 ## Sync and recovery
 
 In the **original project**, import `answered.workspace.json` in the Host handoff
-panel, review node/edge changes and click **应用到当前项目 (Apply to current
-project)**. Only a matching project and graph baseline are accepted. The same
+panel, review node/edge changes and click **Apply to current project**. Only a
+matching project and graph baseline are accepted. The same
 IndexedDB transaction saves a backup and the replacement; `projectId` stays
 unchanged. Movement, answer edits or project switching invalidate a pending
 preview. After successful sync, export a new workspace before further CLI editing.
