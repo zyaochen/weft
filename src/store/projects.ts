@@ -7,7 +7,7 @@ import { resetMemoryWriteCaps } from '../lib/memory';
 import { buildRuleOutRuleIn } from '../lib/paradigms/rule-out-rule-in';
 import { toast } from '../lib/ui-store';
 import { legacyStorageMigrated } from '../lib/brand-migration';
-import { t } from '../i18n';
+import { t, fmt } from '../i18n';
 
 // Project layer: each canvas persists under its own IndexedDB key; this
 // module owns the metadata list and the switching choreography.
@@ -191,7 +191,7 @@ let bootPromise: Promise<void> | null = null;
 
 async function hydrateProject(id: string): Promise<void> {
   const source = useStore.persist.getOptions().name;
-  if (!source) throw new Error('当前项目缺少存储键，不能载入其他项目。');
+  if (!source) throw new Error(t('persist.noStorageKey'));
   const transaction = beginProjectHydration(source, projectStorageKey(id));
   try {
     try {
@@ -280,7 +280,7 @@ export async function switchProject(id: string): Promise<void> {
     }));
     await saveMeta();
   } catch (error) {
-    toast('error', `项目切换失败：${error instanceof Error ? error.message : String(error)}`, 10000);
+    toast('error', fmt(t('persist.switchFailed'), { msg: error instanceof Error ? error.message : String(error) }), 10000);
     throw error;
   } finally {
     suppressTouch = false;

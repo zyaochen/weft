@@ -23,8 +23,8 @@ async function manifest() {
 const before = await manifest(); await save('source-before.json', before);
 async function capture(n, p = page) { await p.screenshot({ path: file(n + '.png'), fullPage: true }); await save(n + '.aria.txt', await p.locator('body').ariaSnapshot()); }
 async function check(name, ok, detail = {}) { checks.push({ stage, name, ok: !!ok, ...detail }); console.log((ok ? 'PASS ' : 'FAIL ') + name); if (!ok) { await capture('failure-' + checks.length); throw Error(name); } }
-async function panel(open = true, p = page) { if (await p.getByTestId('host-handoff-panel').isVisible() !== open) await (open ? p.getByTestId('host-handoff-open') : p.getByRole('button', { name: '关闭宿主交接', exact: true })).click(); }
-async function exportGraph(n) { await panel(); const wait = page.waitForEvent('download'); await page.getByRole('button', { name: '导出当前项目 weft.json', exact: true }).click(); const d = await wait; await d.saveAs(file(n + '.json')); return JSON.parse(await fs.readFile(file(n + '.json'), 'utf8')); }
+async function panel(open = true, p = page) { if (await p.getByTestId('host-handoff-panel').isVisible() !== open) await (open ? p.getByTestId('host-handoff-open') : p.getByTestId('host-handoff-close')).click(); }
+async function exportGraph(n) { await panel(); const wait = page.waitForEvent('download'); await page.getByTestId('host-handoff-export-graph').click(); const d = await wait; await d.saveAs(file(n + '.json')); return JSON.parse(await fs.readFile(file(n + '.json'), 'utf8')); }
 async function rows(p = page) { return p.evaluate(async () => { const result = []; for (const info of await indexedDB.databases()) { const db = await new Promise((resolve, reject) => { const r = indexedDB.open(info.name); r.onsuccess = () => resolve(r.result); r.onerror = () => reject(r.error); }); for (const s of db.objectStoreNames) { const data = await new Promise((resolve, reject) => { const t = db.transaction(s, 'readonly'), o = t.objectStore(s), k = o.getAllKeys(), v = o.getAll(); t.oncomplete = () => resolve(k.result.map((key, i) => ({ key, value: typeof v.result[i] === 'string' ? JSON.parse(v.result[i]) : v.result[i] }))); t.onerror = () => reject(t.error); }); result.push(...data); } db.close(); } return result; }); }
 const graph = (r, id) => r.find(x => x.key === 'weft:project:' + id)?.value?.state;
 const active = r => r.find(x => x.key === 'weft:projects')?.value?.activeId;
@@ -118,7 +118,7 @@ try {
 } catch (e) { errors.push({ stage, kind: 'harness-or-runtime', message: e.stack }); console.error(e.stack); await capture('unexpected-' + stage).catch(() => {}); process.exitCode = 1; }
 finally {
   const after = await manifest(); await save('source-after.json', after);
-  const unexpected = errors.filter(e => e.kind || (!e.message.includes('SYNTHETIC_IDB_READ_FAILURE') && !e.message.includes('SYNC_CONFLICT: 载入期间发生了编辑')));
+  const unexpected = errors.filter(e => e.kind || (!e.message.includes('SYNTHETIC_IDB_READ_FAILURE') && !e.message.includes('SYNC_CONFLICT: Edits were made while loading')));
   const verdict = stage === 'complete' && checks.every(c => c.ok) && equal(before, after) && !unexpected.length ? 'PASS' : 'FAIL';
   await save('summary.json', { verdict, checks, errors, unexpected, stage, sourceUnchangedDuringRun: equal(before, after), transport: 'Chromium pipe + dist fulfill; no listener', evidence: out, boundaries: ['Only IDB read delivery fault injection, no internal app imports/state calls', 'Synthetic graphs imported through UI', 'Merge-microtask-only window, actual disk failure/quotas, attachment hydration, and multiple competing hydrate callers not exercised'] });
   await save('network.json', network);

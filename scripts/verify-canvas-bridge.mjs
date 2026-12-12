@@ -95,11 +95,11 @@ try {
   ], edges: [] };
   await save('fixture.weft.json', graph);
   await page.getByTestId('host-handoff-import-graph').setInputFiles(file('fixture.weft.json'));
-  await page.getByRole('status').filter({ hasText: '已导入' }).waitFor();
+  await page.getByRole('status').filter({ hasText: 'Imported' }).waitFor();
 
   stage = 'bridge-on';
   await page.getByTestId('canvas-bridge-toggle').check();
-  await page.getByTestId('canvas-bridge-status').filter({ hasText: '已开启' }).waitFor();
+  await page.locator('[data-testid="canvas-bridge-status"][data-state="on"]').waitFor();
   await check('Turning the bridge on shows it as live (status and launcher dot)', await page.getByTestId('canvas-bridge-dot').isVisible());
   const s0 = await inspect('inspect-0');
   await save('inspect-0.json', s0);
@@ -179,7 +179,7 @@ try {
   const offAfterReload = cli('inspect-after-reload', ['canvas-inspect']);
   await check('A reload turns the bridge off until it is enabled again', offAfterReload.error?.code === 'NO_CANVAS');
   await page.getByTestId('canvas-bridge-toggle').check();
-  await page.getByTestId('canvas-bridge-status').filter({ hasText: '已开启' }).waitFor();
+  await page.locator('[data-testid="canvas-bridge-status"][data-state="on"]').waitFor();
   const s5 = await inspect('inspect-5');
   await check('Agent edits and the written answer persist across a reload', s5.nodes.length === 3 && s5.nodes.find((n) => n.id === 'review')?.versions === 1);
 
