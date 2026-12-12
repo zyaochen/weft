@@ -14,11 +14,6 @@ carry separate version numbers; CLI releases are tagged `cli-v<version>`.
   their READMEs.
 - OpenSSF Scorecard and CodeQL workflows; `glama.json` for the Glama MCP
   directory.
-- `weft find` (and the MCP `find` tool): when no turn says a phrase of several
-  words, the turns where one question, answer or material says every word of
-  it are listed separately, the words closest together first. The count on
-  the first line and the JSON `turns` / `hits` stay the phrase; the word
-  matches sit under `words`.
 - More menu: "Export as canvas file (.canvas)", the open
   [JSON Canvas](https://jsoncanvas.org) 1.0 format. Nodes are text cards at
   their place and size, link materials are link cards, frames are groups,
@@ -50,9 +45,6 @@ carry separate version numbers; CLI releases are tagged `cli-v<version>`.
 - Pasting a tab-separated table escapes backslashes in cells, so a cell
   ending in `\` no longer breaks the table.
 - `SECURITY.md` lists the CodeQL findings accepted by design and why.
-- `weft find` matches phrases that contain double quotes, backslashes or line
-  breaks, and phrases copied from a snippet where a line break printed as a
-  space.
 - Connect a model: when the provider reports no release times, the
   pre-checked models are the recommended ones of the endpoint being probed,
   not of the preset the dialog last showed.
@@ -64,6 +56,28 @@ carry separate version numbers; CLI releases are tagged `cli-v<version>`.
   (Electron sandbox and protocol-handler issues, undici, js-yaml, fast-uri,
   @xmldom/xmldom, brace-expansion). Six moderate ones remain in
   electron-builder's own dependencies; npm offers only a downgrade to 25.
+
+## [cli-v0.5.3] - 2026-12-12
+
+### Added
+
+- `weft find` (and the MCP `find` tool): when no turn says a phrase of several
+  words, the turns where one question, answer or material says every word of
+  it are listed separately, the words closest together first. The count on
+  the first line and the JSON `turns` / `hits` stay the phrase; the word
+  matches sit under `words`.
+
+### Changed
+
+- The bundled app and server are built from the current main branch, so they
+  include the changes listed under [Unreleased] above, among them the
+  `.canvas` export.
+
+### Fixed
+
+- `weft find` matches phrases that contain double quotes, backslashes or line
+  breaks, and phrases copied from a snippet where a line break printed as a
+  space.
 
 ## [cli-v0.5.2] - 2026-11-23
 
