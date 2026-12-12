@@ -24,7 +24,7 @@
 |---|---|
 | `npm run build`（类型检查 + 生产构建） | 通过 |
 | `npm run lint` | 通过 |
-| `npm --prefix cli test` | 通过：121/121 |
+| `npm --prefix cli test` | 通过：123/123 |
 | `npm run test:layout` · `test:json-canvas` · `test:live-log` · `test:subagents` · `test:cursor` | 通过 |
 | `npm run website:build` 后 `npm run website:check` | 通过 |
 

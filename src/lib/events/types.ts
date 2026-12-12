@@ -44,7 +44,13 @@ export interface Locator {
   lines?: [number, number];
   quote?: string;
 }
-export interface ArtifactRef { id: ArtifactId; observedPath?: string; locator?: Locator }
+export interface ArtifactRef {
+  id: ArtifactId;
+  observedPath?: string;
+  locator?: Locator;
+  /** on a call that changed several files: the first line that changed in this one */
+  change?: string;
+}
 
 export type ToolOp = 'read' | 'write' | 'edit' | 'run' | 'search' | 'fetch' | 'agent' | 'other' | 'unknown';
 
@@ -127,7 +133,8 @@ export interface ToolCalled extends EventBase {
   artifacts: ArtifactRef[];
   excerpt: string;
   length: number;
-  /** for edits and writes: the first line that actually changed (observed, partial) */
+  /** for edits and writes: the first line that actually changed (observed, partial);
+   *  absent when the call changed several files — each artifact carries its own */
   change?: string;
 }
 

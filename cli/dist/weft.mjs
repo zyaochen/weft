@@ -159,6 +159,7 @@ __export(project_exports, {
   filePathOf: () => filePathOf,
   fileUri: () => fileUri,
   fragmentTag: () => fragmentTag,
+  patchHeads: () => patchHeads,
   sessionKey: () => sessionKey,
   sessionToEvents: () => sessionToEvents,
   toolArtifacts: () => toolArtifacts,
@@ -250,16 +251,15 @@ function toolArtifacts(tool, cwd) {
   }
   return out;
 }
+function patchHead(lines) {
+  const minus = lines.find((l) => l.startsWith("-") && !l.startsWith("---"))?.slice(1) ?? "";
+  const plus = lines.find((l) => l.startsWith("+") && !l.startsWith("+++"))?.slice(1) ?? "";
+  return minus || plus ? `${one(minus) || "\u2205"} \u2192 ${one(plus) || "\u2205"}` : void 0;
+}
 function changeHead(t) {
-  const one = (s, max = 70) => {
-    const l = s.trim();
-    return l.length > max ? `${l.slice(0, max)}\u2026` : l;
-  };
-  if (t.op === "edit" && /^\*\*\* Begin Patch/m.test(t.call)) {
-    const lines = t.call.split("\n");
-    const minus = lines.find((l) => l.startsWith("-") && !l.startsWith("---"))?.slice(1) ?? "";
-    const plus = lines.find((l) => l.startsWith("+") && !l.startsWith("+++"))?.slice(1) ?? "";
-    if (minus || plus) return `${one(minus) || "\u2205"} \u2192 ${one(plus) || "\u2205"}`;
+  if (isPatch(t)) {
+    const head = patchHead(t.call.split("\n"));
+    if (head) return head;
   }
   if (t.op === "edit") {
     const m = t.call.match(/\n--- old\n([\s\S]*?)\n\+\+\+ new\n([\s\S]*)$/);
@@ -278,6 +278,27 @@ function changeHead(t) {
     return `new file, ${body.length} chars: ${one(first, 80)}`;
   }
   return void 0;
+}
+function patchHeads(t) {
+  if (!isPatch(t)) return null;
+  const sections = /* @__PURE__ */ new Map();
+  let current;
+  for (const l of t.call.split("\n")) {
+    const h = l.match(PATCH_FILE);
+    if (!h) {
+      current?.push(l);
+      continue;
+    }
+    const path4 = h[1].trim();
+    current = sections.get(path4) ?? sections.set(path4, []).get(path4);
+  }
+  if (sections.size < 2) return null;
+  const heads = /* @__PURE__ */ new Map();
+  for (const [path4, lines] of sections) {
+    const head = patchHead(lines);
+    if (head) heads.set(path4, head);
+  }
+  return heads;
 }
 function anchorOf(text3) {
   const m = text3.match(ANCHOR_RE);
@@ -356,8 +377,12 @@ function sessionToEvents(s) {
     t.tools.forEach((tool, k) => {
       const callId = `${tid}/t${k}`;
       const nativeRef = tool.nativeCallId ?? `${t.itemIds[0] ?? `turn-${i}`}:tool${k}`;
-      const artifacts = toolArtifacts(tool, s.cwd);
-      const change = changeHead(tool);
+      const heads = patchHeads(tool);
+      const artifacts = toolArtifacts(tool, s.cwd).map((a) => {
+        const own = heads && a.observedPath ? heads.get(a.observedPath) : void 0;
+        return own ? { ...a, change: own } : a;
+      });
+      const change = heads ? void 0 : changeHead(tool);
       const called = {
         id: callId,
         kind: "tool.called",
@@ -418,8 +443,9 @@ function deriveTouches(events) {
       const stronger = !prev || rank[e.op] > rank[prev.op];
       const locators = [...prev?.locators ?? []];
       if (a.locator && !locators.some((l) => JSON.stringify(l) === JSON.stringify(a.locator))) locators.push(a.locator);
+      const head = a.change ?? e.change;
       if (!prev || stronger) {
-        const change = stronger ? e.change ?? prev?.change : prev?.change;
+        const change = stronger ? head ?? prev?.change : prev?.change;
         byKey.set(key, {
           artifact: a.id,
           op: e.op,
@@ -432,14 +458,14 @@ function deriveTouches(events) {
           ...locators.length ? { locators } : {}
         });
       } else {
-        if (!prev.change && e.change) prev.change = e.change;
+        if (!prev.change && head) prev.change = head;
         if (locators.length) prev.locators = locators;
       }
     }
   }
   return [...byKey.values()];
 }
-var EXCERPT_CHARS, OBS_FULL, OBS_PART, clip, sessionKey, isWindowsAbs, ARXIV_RE, opOf, ANCHOR_RE;
+var EXCERPT_CHARS, OBS_FULL, OBS_PART, clip, sessionKey, isWindowsAbs, ARXIV_RE, one, isPatch, PATCH_FILE, opOf, ANCHOR_RE;
 var init_project = __esm({
   "src/lib/events/project.ts"() {
     init_define_import_meta_env();
@@ -454,6 +480,12 @@ var init_project = __esm({
     sessionKey = (runner, nativeId) => `${runner}:${nativeId}`;
     isWindowsAbs = (p) => /^[A-Za-z]:[\\/]/.test(p);
     ARXIV_RE = /^\/(?:abs|pdf|html)\/(\d{4}\.\d{4,5})(?:v\d+)?(?:\.pdf)?\/?$/;
+    one = (s, max = 70) => {
+      const l = s.trim();
+      return l.length > max ? `${l.slice(0, max)}\u2026` : l;
+    };
+    isPatch = (t) => t.op === "edit" && /^\*\*\* Begin Patch/m.test(t.call);
+    PATCH_FILE = /^\*\*\* (?:Add|Update|Delete) File: (.+)$/;
     opOf = (t) => t.op ?? "unknown";
     ANCHOR_RE = /\[Weft anchor: project=([\w-]+) node=([\w-]+) bundle=([\w-]+)(?: mode=(branch|continue))?\]/;
   }
@@ -2287,7 +2319,7 @@ function linesOf(call2, tool, same) {
     let named = false;
     const out2 = [];
     for (const l of call2.split("\n")) {
-      const h = l.match(PATCH_FILE);
+      const h = l.match(PATCH_FILE2);
       if (h) {
         on = h[1] !== "Delete" && same(h[2].trim());
         named ||= on;
@@ -2318,11 +2350,11 @@ function isGenericLine(line) {
   const k = lineKey(line);
   return k.replace(/[^\p{L}\p{N}]/gu, "").length < 3 || /^[\s})\]]*(else|end|fi|done|esac|try|finally|do|then|return|break|continue|pass)\b[\s{};:]*$/.test(k);
 }
-var PATCH_FILE, OLD, NEW, CLIPPED, callClipped, lineKey;
+var PATCH_FILE2, OLD, NEW, CLIPPED, callClipped, lineKey;
 var init_lines = __esm({
   "src/lib/events/lines.ts"() {
     init_define_import_meta_env();
-    PATCH_FILE = /^\*\*\* (Add|Update|Delete) File: (.+)$/;
+    PATCH_FILE2 = /^\*\*\* (Add|Update|Delete) File: (.+)$/;
     OLD = "--- old\n";
     NEW = "\n+++ new\n";
     CLIPPED = /\n…\[truncated, \d+ chars total\]$/;
@@ -4405,7 +4437,7 @@ var init_lib = __esm({
     init_manifests();
     init_weft_canvas();
     readLike = (op) => op === "read" || op === "fetch" || op === "attach";
-    INDEX_VERSION = 14;
+    INDEX_VERSION = 15;
     EXCERPT = 200;
     import_legacy_home.default.bindLegacyHome({ fs, os, path }).adoptLegacyHome();
     HOME = process.env.WEFT_HOME ?? path.join(os.homedir(), ".weft");
