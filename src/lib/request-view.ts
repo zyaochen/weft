@@ -84,6 +84,8 @@ export interface AskPreview {
   rows: RequestRow[];
   images: ImageAttachment[];
   lane: Lane;
+  /** The model the request names; empty when it is left to the server's default. */
+  model: string;
   /** @-mentions that sending will wire as new references. */
   wired: number;
 }
@@ -120,7 +122,8 @@ export function previewAsk(
   const mem = memoryContextBlock();
   if (mem) messages = insertAfterLastAnswer(messages, mem);
   if (flags.recall) messages = insertAfterLastAnswer(messages, { role: 'user', content: RECALL_PENDING });
-  const lane = laneFor(plan.node.data.model ?? ui.selectedModel ?? undefined);
+  const model = plan.node.data.model ?? ui.selectedModel ?? '';
+  const lane = laneFor(model || undefined);
   const additions = systemAdditions(lane, { web: flags.webSearch, scholar: flags.scholarSearch, mcp: ui.mcpEnabled });
-  return { rows: requestRows(additions, messages), images: ctx.images, lane, wired: plan.wired };
+  return { rows: requestRows(additions, messages), images: ctx.images, lane, model, wired: plan.wired };
 }

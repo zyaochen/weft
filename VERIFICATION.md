@@ -29,7 +29,7 @@ evidence; the counts below are what those runs printed.
 | `npm run build` (typecheck + production build) | Pass |
 | `npm run lint` | Pass |
 | `npm --prefix cli test` | Pass: 123/123 |
-| `npm run test:layout` · `test:json-canvas` · `test:live-log` · `test:subagents` · `test:cursor` | Pass |
+| `npm run test:layout` · `test:json-canvas` · `test:live-log` · `test:subagents` · `test:cursor` · `test:shared-prefix` | Pass |
 | `npm run website:build` then `npm run website:check` | Pass |
 
 ## Acceptance scripts
@@ -44,7 +44,7 @@ are synthetic unless the row says otherwise.
 | `verify-cli-package.mjs <tgz>` | Install the `weft-canvas` tarball into an empty project; `weft serve`; open the canvas; upload a PDF; `weft setup skill`; an agent edits the live canvas; second start; port conflict; Ctrl+C | Pass: 12/12 |
 | `verify-install-release.mjs` | Fresh install through 20 public Node commands; 12 installed Skill files match manifest sizes and SHA-256; dry run leaves the project unchanged; a repeat install is refused | Pass: 53/53 |
 | `verify-byo.mjs` | No key and no model configured: the proxy starts empty, an OpenAI-compatible endpoint added in the dialog lists its models, a self-hosted `/v1/systemone` endpoint becomes the decision model and ranks a two-model fan-out (local stand-in endpoints) | Pass: 9/9 |
-| `verify-context-visible.mjs` | The follow-up preview equals, message for message, what the page sends and what the proxy forwards; each answer version keeps its request; rows changed since are marked; drag-to-reconnect refuses cycles; insert and delete a middle step | Pass: 35/35 |
+| `verify-context-visible.mjs` | The follow-up preview equals, message for message, what the page sends and what the proxy forwards; each answer version keeps its request; rows changed since are marked; the preview counts the leading rows that read the same as the request behind the answer and marks where they end; drag-to-reconnect refuses cycles; insert and delete a middle step | Pass: 38/38 |
 | `verify-replay-plan.mjs` | One-click replay runs stale nodes in dependency order, skips nodes whose input did not change, stops below a failed node and retries it | Pass: 13/13 |
 | `verify-tool-outputs.mjs` | Earlier tool outputs stay out of a follow-up by default; the attachments panel marks them and brings one back on click; large requests show a warning | Pass: 9/9 |
 | `verify-local-atlas.mjs` | `weft setup skill` installs `/weft` and `$weft`; `weft open` starts a background server and opens a Claude Code session; a turn appended to the session file reaches the canvas; a Cursor transcript is listed and opens by its file name; `weft stop` ends the server | Pass: 19/19 |

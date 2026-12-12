@@ -9,6 +9,14 @@ carry separate version numbers; CLI releases are tagged `cli-v<version>`.
 
 ### Added
 
+- Follow-up preview: when the answer being followed up kept its request, the
+  expanded preview says how many leading rows of the next request read the
+  same as that one, with their estimated tokens, marks the last such row,
+  and names the row where the two part and what each request has there.
+  That is the part a prompt-prefix cache could reuse; whether a provider
+  caches, and whether it did, is not visible to Weft and is not claimed.
+  Compared with that one request only, whole rows, same model; not shown
+  for agent runtimes.
 - `weft why <path>:<line>[-<line>]`, and a `lines` argument on the MCP
   `why_file` tool: for each line of the file as it is on disk, the recorded
   turns whose write or edit carried that exact text (indentation aside),
