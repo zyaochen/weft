@@ -114,7 +114,7 @@ export default function ApiKeyModal() {
         [...models].sort((a, b) => (b.created ?? 0) - (a.created ?? 0)).slice(0, 8)
           .forEach((m) => preselect.set(m.id, !!m.vision));
       } else {
-        const rec = new Set(preset.recommend ?? []);
+        const rec = new Set(presetMeta?.recommend ?? []);
         for (const m of models) {
           if (rec.size > 0 ? rec.has(m.id) : models.length <= 12) preselect.set(m.id, !!m.vision);
         }
