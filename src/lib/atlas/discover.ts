@@ -10,9 +10,12 @@
 //   - detection is strict: a head that matches no runner signature is
 //     skipped silently, never guessed at.
 //   - read-only by contract, inherited from the shell primitives.
+import {
+  cursorOriginOf, cursorQuestionOf, cursorTrustFile, cursorTrustedWorkspace, cursorWorkspaceFromPaths, isCursorMessage,
+} from '../adapters/cursor-origin';
 
 export interface SessionCard {
-  runner: 'claude-code' | 'codex' | 'dsh' | 'pi';
+  runner: 'claude-code' | 'codex' | 'dsh' | 'pi' | 'cursor';
   rootKey: string;
   rel: string;
   sessionId: string;
@@ -33,11 +36,16 @@ export interface SessionCard {
  *  session_meta id; a claude-code file is its sessionId — EXCEPT a
  *  subagent's own file, whose sessionId names the PARENT and whose real
  *  name is the agentId. Reading the parent's id there would hang the
- *  parent's badges on the child and let the parent's canvas adopt it. */
-export function identityFromHead(head: string): string | null {
+ *  parent's badges on the child and let the parent's canvas adopt it.
+ *  A Cursor transcript carries no id at all: it answers to its file name,
+ *  so `rel` is its identity once the head opens with a bare message. */
+export function identityFromHead(head: string, rel?: string): string | null {
+  let first = true;
   for (const raw of head.split('\n')) {
     let l: { type?: string; payload?: { id?: string }; sessionId?: string; isSidechain?: boolean; agentId?: string; id?: string };
     try { l = JSON.parse(raw) as typeof l; } catch { continue; }
+    if (first && rel && isCursorMessage(l)) return cursorOriginOf(rel).sessionId ?? null;
+    first = false;
     // dsh: the session-open event names the file at the TOP level
     if (l.type === 'session' && typeof l.id === 'string') return l.id;
     if (l.type === 'session_meta' && l.payload?.id) return l.payload.id;
@@ -71,6 +79,35 @@ function cardFromHead(rootKey: string, rel: string, head: string, mtime: number,
   const lines: Record<string, unknown>[] = [];
   for (const raw of head.split('\n')) {
     try { lines.push(JSON.parse(raw) as Record<string, unknown>); } catch { /* truncated tail of the head */ }
+  }
+  // cursor: the file opens with a bare message — a role, no `type` — and
+  // names nothing: the id is the file name, the workspace is resolved by the
+  // scan (the project folder knows it), the title is the first question
+  if (isCursorMessage(lines[0])) {
+    const origin = cursorOriginOf(rel);
+    if (!origin.sessionId) return null;
+    let title = '';
+    const paths: string[] = [];
+    for (const l of lines) {
+      if (!isCursorMessage(l)) continue;
+      const content = (l as { message: { content?: unknown } }).message.content;
+      const blocks = (Array.isArray(content) ? content : []) as { type?: string; text?: string; input?: unknown }[];
+      if (l.role === 'user' && !title) {
+        title = cursorQuestionOf(blocks.filter((b) => b.type === 'text' && typeof b.text === 'string').map((b) => b.text).join('\n')).question.split('\n')[0].slice(0, 80);
+      }
+      for (const b of blocks) {
+        if (b.type !== 'tool_use' || !b.input || typeof b.input !== 'object') continue;
+        const i = b.input as { path?: unknown; working_directory?: unknown; target_directory?: unknown };
+        for (const p of [i.path, i.working_directory, i.target_directory]) if (typeof p === 'string' && p) paths.push(p);
+      }
+    }
+    return {
+      runner: 'cursor', rootKey, rel, sessionId: origin.sessionId,
+      cwd: origin.projectSlug ? cursorWorkspaceFromPaths(origin.projectSlug, paths) : null,
+      title: title || `session ${origin.sessionId.slice(0, 8)}`, mtime, size,
+      ...(origin.subagent ? { subagent: true } : {}),
+      ...(origin.parentSessionId ? { parentSessionId: origin.parentSessionId } : {}),
+    };
   }
   // dsh: the session-open event is FIRST, names id+cwd at the top level;
   // the human title arrives as its own session/title event later in the head
@@ -205,9 +242,30 @@ export async function scanSessions(): Promise<SessionCard[]> {
       for (const c of batch) if (c) cards.push(c);
     }
   }
+  await fileCursorCards(cards, bridge);
   knownSessionIds.clear();
   for (const c of cards) knownSessionIds.add(c.sessionId);
   return cards.sort((a, b) => b.mtime - a.mtime);
+}
+
+/** A Cursor transcript does not say where it ran; its project folder does. Each folder is asked
+ *  once: `.workspace-trusted` names the workspace, else a sibling transcript whose tool calls named
+ *  a path inside it does. A folder that answers neither leaves its cards unfiled — never a guess. */
+async function fileCursorCards(cards: SessionCard[], bridge: NonNullable<typeof window.desktopSessions>): Promise<void> {
+  const folders = new Map<string, SessionCard[]>();
+  for (const c of cards) {
+    if (c.runner !== 'cursor') continue;
+    const trust = cursorTrustFile(c.rel);
+    if (!trust) continue;
+    const key = `${c.rootKey}\n${trust}`;
+    folders.set(key, [...(folders.get(key) ?? []), c]);
+  }
+  await Promise.all([...folders].map(async ([key, group]) => {
+    const [rootKey, trust] = key.split('\n');
+    const cwd = cursorTrustedWorkspace(await bridge.head(rootKey, trust, 4096).catch(() => ''))
+      ?? group.find((c) => c.cwd)?.cwd ?? null;
+    if (cwd) for (const c of group) c.cwd = cwd;
+  }));
 }
 
 export function groupByCwd(cards: SessionCard[]): AtlasGroup[] {

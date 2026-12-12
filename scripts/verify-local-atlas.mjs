@@ -3,8 +3,9 @@
 // app meets it: `weft setup skill` installs /weft and $weft, `weft open`
 // starts the server in the background and opens one Claude Code session in
 // the browser, the canvas follows the session as it grows, the start page
-// and the conversation map list both agents' sessions, condensing shows the
-// whole-canvas token total, and `weft stop` ends the background server.
+// and the conversation map list every agent's sessions (a Cursor transcript
+// among them, which opens as a canvas too), condensing shows the whole-canvas
+// token total, and `weft stop` ends the background server.
 // Synthetic sessions in a throwaway HOME; a stand-in `open` records the URL
 // instead of launching a browser. No model is called.
 //
@@ -45,7 +46,8 @@ const run = (args, opts = {}) => spawnSync(weft[0], [...weft.slice(1), ...args],
 const wait = async (fn, ms = 20000) => { const end = Date.now() + ms; while (Date.now() < end) { if (await fn()) return true; await new Promise((r) => setTimeout(r, 250)); } return false; };
 const portState = async () => { try { return (await fetch(`${origin}/api/models`)).ok ? 'up' : 'other'; } catch { return 'down'; } };
 
-// A Claude Code session of six turns in one chain, and a Codex session.
+// A Claude Code session of six turns in one chain, a Codex session, and a
+// Cursor transcript (bare messages; its project folder names the workspace).
 const ccId = '7c1d2e3f-0a1b-4c5d-8e9f-0123456789ab';
 const ccDir = path.join(home, '.claude', 'projects', '-work-demo');
 const ccFile = path.join(ccDir, `${ccId}.jsonl`);
@@ -72,6 +74,16 @@ await fs.writeFile(path.join(cxDir, `rollout-2026-10-12T01-00-00-${cxId}.jsonl`)
   cx('response_item', { type: 'message', role: 'user', content: [{ type: 'input_text', text: 'Codex question: where does the config live?' }] }, 1),
   cx('response_item', { type: 'message', role: 'assistant', content: [{ type: 'output_text', text: 'Codex answer: in config/app.toml.' }] }, 1),
 ].join('\n') + '\n');
+const cuId = '5e6f7a8b-1c2d-4e3f-9a0b-fedcba987654';
+const cuProject = path.join(home, '.cursor', 'projects', 'work-demo');
+const cuDir = path.join(cuProject, 'agent-transcripts', cuId);
+await fs.mkdir(cuDir, { recursive: true });
+await fs.writeFile(path.join(cuProject, '.workspace-trusted'), JSON.stringify({ trustedAt: '2026-10-12T00:00:00.000Z', workspacePath: '/work/demo' }));
+await fs.writeFile(path.join(cuDir, `${cuId}.jsonl`), [
+  { role: 'user', message: { content: [{ type: 'text', text: '<timestamp>Monday, Oct 12, 2026, 3:00 AM (UTC+0)</timestamp>\n<user_query>\nCursor question: which file holds the retry loop?\n</user_query>' }] } },
+  { role: 'assistant', message: { content: [{ type: 'text', text: 'Cursor answer: src/net/retry.ts holds it.' }, { type: 'tool_use', name: 'Read', input: { path: '/work/demo/src/net/retry.ts' } }] } },
+  { type: 'turn_ended', status: 'completed' },
+].map((l) => JSON.stringify(l)).join('\n') + '\n');
 
 try {
   // ── /weft and $weft come with setup skill ──
@@ -144,11 +156,22 @@ try {
   const both = await wait(async () => (await p2.getByText('CC question 1', { exact: false }).count()) > 0 && (await p2.getByText('Codex question', { exact: false }).count()) > 0);
   await p2.screenshot({ path: file('05-conversation-map.png') });
   await check('The conversation map lists both the Claude Code and the Codex session', both);
+  const cuCard = p2.getByText('Cursor question: which file holds the retry loop?', { exact: false });
+  await check('It lists the Cursor transcript by its question, without the client wrapper', (await cuCard.count()) > 0 && !(await p2.evaluate(() => document.body.innerText)).includes('user_query'));
   await p2.getByRole('button', { name: '接入', exact: true }).click();
   const sources = await p2.locator('[data-atlas-source]').evaluateAll((els) => els.map((e) => e.getAttribute('data-atlas-source')));
   await p2.screenshot({ path: file('06-sources.png') });
-  await check('Its sources are the agents on this machine, without an empty harness entry', sources.includes('claude-projects') && sources.includes('codex-sessions') && !sources.includes('dsh-sessions'), { sources });
+  await check('Its sources are the agents on this machine, without an empty harness entry', sources.includes('claude-projects') && sources.includes('codex-sessions') && sources.includes('cursor-projects') && !sources.includes('dsh-sessions'), { sources });
   await fresh.close();
+
+  // ── a Cursor transcript opens as a canvas by its file name ──
+  const p3 = await context.newPage();
+  p3.on('pageerror', (e) => errors.push(e.stack));
+  await p3.goto(`${origin}/#open=${encodeURIComponent(`weft://open?session=${cuId}`)}`);
+  const cuLanded = await wait(async () => (await p3.getByText('Cursor question: which file holds the retry loop?', { exact: false }).count()) > 0 && (await p3.getByText('src/net/retry.ts holds it', { exact: false }).count()) > 0);
+  await p3.screenshot({ path: file('07-cursor-session.png') });
+  await check('weft open by id opens the Cursor transcript as a canvas: the question and the answer, no wrapper', cuLanded && !(await p3.evaluate(() => document.body.innerText)).includes('<timestamp>'));
+  await p3.close();
 
   // ── reuse and stop ──
   const op2 = run(['open', cxId, '--port', String(port)], { timeout: 30000 });

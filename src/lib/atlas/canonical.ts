@@ -37,6 +37,24 @@ export async function importOrAppendSession(text: string): Promise<CanonicalResu
   return importOrAppendConversation(conv);
 }
 
+/** What a session file's place under its root says that the file does not: a Cursor transcript
+ *  is named by its file, and its workspace by its project folder's `.workspace-trusted`. One
+ *  bounded read, and only for a path laid out as such a folder. */
+export async function shellSessionOrigin(rootKey: string, rel: string): Promise<import('../adapters').SessionOrigin> {
+  const { cursorOriginOf, cursorTrustFile, cursorTrustedWorkspace } = await import('../adapters/cursor-origin');
+  const origin = cursorOriginOf(rel);
+  const trust = cursorTrustFile(rel);
+  if (!trust || !window.desktopSessions) return origin;
+  const cwd = cursorTrustedWorkspace(await window.desktopSessions.head(rootKey, trust, 4096).catch(() => ''));
+  return cwd ? { ...origin, cwd } : origin;
+}
+
+/** A session file of any size as a conversation, with what its place on disk adds. */
+export async function shellSessionConversation(rootKey: string, rel: string): Promise<import('../import-chat').ImportableConversation | null> {
+  const { streamRunnerConversation } = await import('../adapters');
+  return streamRunnerConversation(shellSessionReader(rootKey, rel), await shellSessionOrigin(rootKey, rel));
+}
+
 /** Chunked reader over the shell's readRange — the road for any size. */
 export function shellSessionReader(rootKey: string, rel: string): () => Promise<string | null> {
   const CHUNK = 8 * 1024 * 1024;

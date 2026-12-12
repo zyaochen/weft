@@ -60,7 +60,7 @@ export function startLiveMirror(): void {
       const activeMeta = projects.find((p) => p.id === activeId);
       const head = await bridge.head(ev.rootKey, ev.rel, 262144).catch(() => '');
       if (!head) return;
-      const sid = identityFromHead(head);
+      const sid = identityFromHead(head, ev.rel);
       if (!sid) return;
 
       const subscribedHere = !!activeMeta && subscribedSessionIds(activeMeta).includes(sid);
@@ -90,9 +90,8 @@ export function startLiveMirror(): void {
         }
       }
 
-      const { streamRunnerConversation } = await import('../adapters');
-      const { importOrAppendConversation, shellSessionReader } = await import('./canonical');
-      const conv = await withSubagents(await streamRunnerConversation(shellSessionReader(ev.rootKey, ev.rel)).catch(() => null), ev.rootKey, ev.rel);
+      const { importOrAppendConversation, shellSessionConversation } = await import('./canonical');
+      const conv = await withSubagents(await shellSessionConversation(ev.rootKey, ev.rel).catch(() => null), ev.rootKey, ev.rel);
       // a sweep refreshes quietly; only a genuinely new turn lands with focus
       const result = await importOrAppendConversation(conv, { focusOnRefresh: false });
       if (result?.kind === 'appended') {
@@ -166,13 +165,12 @@ export function startLiveMirror(): void {
       files.sort((a, b) => b.mtime - a.mtime);
       for (const f of files.slice(0, 40)) {
         const head = await bridge.head(f.rootKey, f.rel, 262144).catch(() => '');
-        if (head && identityFromHead(head) === sid) { target = f; break; }
+        if (head && identityFromHead(head, f.rel) === sid) { target = f; break; }
       }
     }
     if (!target) { toast('error', t('handoff.deeplinkMiss')); return; }
-    const { streamRunnerConversation } = await import('../adapters');
-    const { importOrAppendConversation, shellSessionReader } = await import('./canonical');
-    const conv = await withSubagents(await streamRunnerConversation(shellSessionReader(target.rootKey, target.rel)).catch(() => null), target.rootKey, target.rel);
+    const { importOrAppendConversation, shellSessionConversation } = await import('./canonical');
+    const conv = await withSubagents(await shellSessionConversation(target.rootKey, target.rel).catch(() => null), target.rootKey, target.rel);
     const result = await importOrAppendConversation(conv);
     if (!result) toast('error', t('handoff.notASession'));
     else if (result.kind === 'appended') toast('success', fmt(t('atlas.liveAppended'), { n: result.turns }), 8000);

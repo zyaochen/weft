@@ -1,7 +1,8 @@
 // The subagents a session spawned, when their transcripts live in files of
 // their own: Claude Code keeps a sidechain file per agent under
 // <session>/subagents/, Codex a child rollout whose header names
-// parent_thread_id. Pi's subagent tool needs nothing here — the child keeps
+// parent_thread_id, Cursor a transcript per subagent under
+// <transcript>/subagents/. Pi's subagent tool needs nothing here — the child keeps
 // no session, its run rides the parent's tool result. The parent conversation
 // adopts what is found before it builds, and each run becomes a branch off
 // the turn that launched it (see adapters/shared.ts).
@@ -25,7 +26,7 @@ async function collect(c: LineCollector, next: () => Promise<string | null>): Pr
 }
 
 /** Give `conv` the transcripts of the subagents it spawned. `cards` (the atlas's scan) is how
- *  Codex children are found; Claude Code children are found by path alone, so a live refresh
+ *  Codex children are found; Claude Code and Cursor children are found by path alone, so a live refresh
  *  without cards still adopts them. A child that cannot be read leaves the parent as it is. */
 export async function withSubagents(
   conv: ImportableConversation | null,
@@ -45,6 +46,18 @@ export async function withSubagents(
         const { ClaudeSessionCollector } = await import('../adapters/claude-code-session');
         for (const r of rels) {
           const sub = await collect(new ClaudeSessionCollector(), shellSessionReader(rootKey, r)).catch(() => null);
+          if (sub) subs.push(sub);
+        }
+      }
+    } else if (conv.source === 'cursor') {
+      // <project>/agent-transcripts/<id>/<id>.jsonl → <project>/agent-transcripts/<id>/subagents/<child>.jsonl
+      const prefix = `${rel.slice(0, rel.lastIndexOf('/') + 1)}subagents/`;
+      const rels = (await window.desktopSessions.list(rootKey)).map((f) => f.rel).filter((r) => r.startsWith(prefix) && r.endsWith('.jsonl'));
+      if (rels.length) {
+        const { CursorSessionCollector } = await import('../adapters/cursor-session');
+        const { shellSessionOrigin } = await import('./canonical');
+        for (const r of rels) {
+          const sub = await collect(new CursorSessionCollector(await shellSessionOrigin(rootKey, r)), shellSessionReader(rootKey, r)).catch(() => null);
           if (sub) subs.push(sub);
         }
       }

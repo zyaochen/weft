@@ -23,7 +23,7 @@
     "server": "node server.mjs",
     "build": "tsc -b && vite build",
     "lint": "eslint .",
-    "test": "npm --prefix cli test && npm run test:layout && npm run test:json-canvas && npm run test:live-log && npm run test:subagents",
+    "test": "npm --prefix cli test && npm run test:layout && npm run test:json-canvas && npm run test:live-log && npm run test:subagents && npm run test:cursor",
     "smoke": "node scripts/smoke.mjs",
     "test:layout": "node scripts/test-layout.mjs",
     "test:json-canvas": "node scripts/test-json-canvas.mjs",
@@ -45,6 +45,7 @@
     "dsh:build": "node dsh/scripts/build.mjs .",
     "test:live-log": "node scripts/test-live-log.mjs",
     "test:subagents": "node scripts/test-subagents.mjs",
+    "test:cursor": "node scripts/test-cursor.mjs",
     "desktop:why": "esbuild cli/src/lib.ts --bundle --platform=node --format=esm --target=node20 --define:import.meta.env={} --outfile=desktop/why.mjs --log-level=warning"
   },
   "dependencies": {
