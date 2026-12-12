@@ -21,7 +21,7 @@ Indexes the agent sessions already on your machine (Claude Code, Codex, DeepSeek
 weft index [--full] [--canvas <dir>]
 weft why <path> [--include-read] [--all] [--limit N] [--json]
 weft why --check <path>            # one line, exit 0/1: is there history here?
-weft find "<phrase>" [--in q|a|m]  # where these exact words were asked, answered or attached
+weft find "<phrase>" [--in q|a|m]  # where these exact words were asked, answered or attached; failing that, where every word was
 weft recall <session> <n>
 weft status
 weft purge [--cache]

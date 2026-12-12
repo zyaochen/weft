@@ -943,60 +943,146 @@ function snippetAround(text: string, needle: string, width = 70): string {
   return `${start > 0 ? '…' : ''}${text.slice(start, end).replace(/\s+/g, ' ').trim()}${end < text.length ? '…' : ''}`;
 }
 
-async function findHits(facts: FactIndex, phrase: string, scope: 'q' | 'a' | 'm' | 'all'): Promise<FindHit[]> {
-  const needle = phrase.toLowerCase();
+/** Runs of whitespace read as one space, in the phrase and in the text alike:
+ *  a snippet prints them that way, so a phrase copied from one (or typed
+ *  across what was a line break) still finds its turn. */
+const oneSpaced = (s: string): string => s.replace(/\s+/g, ' ');
+/** A word as it stands inside a line of the text file, where a quote, a
+ *  backslash or a control character is written as its JSON escape. */
+const asStored = (word: string): string => JSON.stringify(word).slice(1, -1);
+
+/** Where every word stands closest together in `lower` (the text, lowercased):
+ *  the shortest stretch that holds each of them once. Null when one is missing. */
+function tightestSpan(lower: string, words: string[]): { start: number; end: number } | null {
+  const marks: { at: number; w: number }[] = [];
+  for (let w = 0; w < words.length; w++) {
+    let at = lower.indexOf(words[w]);
+    if (at < 0) return null;
+    // a word said a thousand times adds nothing after the first few hundred
+    for (let n = 0; at >= 0 && n < 400; n++, at = lower.indexOf(words[w], at + 1)) marks.push({ at, w });
+  }
+  marks.sort((x, y) => x.at - y.at);
+  const held = new Array<number>(words.length).fill(0);
+  let missing = words.length; let left = 0; let end = 0; let best: { start: number; end: number } | null = null;
+  for (const m of marks) {
+    if (held[m.w]++ === 0) missing--;
+    end = Math.max(end, m.at + words[m.w].length); // never short of a word that began earlier and runs longer
+    while (missing === 0) {
+      const start = marks[left].at;
+      if (!best || end - start < best.end - best.start) best = { start, end };
+      if (--held[marks[left].w] === 0) missing++;
+      left++;
+    }
+  }
+  return best;
+}
+
+/** The stretch itself when it is short, its two ends when it is not. */
+function snippetOfSpan(body: string, span: { start: number; end: number }, pad = 40): string {
+  const cut = (from: number, to: number): string => body.slice(Math.max(0, from), Math.min(body.length, to)).trim();
+  const head = span.start > pad ? '…' : ''; const tail = span.end + pad < body.length ? '…' : '';
+  if (span.end - span.start <= 160) return `${head}${cut(span.start - pad, span.end + pad)}${tail}`;
+  return `${head}${cut(span.start - pad, span.start + 60)} … ${cut(span.end - 60, span.end + pad)}${tail}`;
+}
+
+/** One pass over the text file. `phrase` holds the turns that say the phrase;
+ *  `words` (only asked for with `wantWords`, and only for a phrase of two or
+ *  more different words) holds the turns where one question, answer or
+ *  material says every word, though not as that phrase. */
+async function scanFind(facts: FactIndex, phrase: string, scope: 'q' | 'a' | 'm' | 'all', wantWords: boolean): Promise<{ phrase: FindHit[]; words: FindHit[] }> {
+  const needle = oneSpaced(phrase.toLowerCase());
+  const words = [...new Set(needle.split(' ').filter(Boolean))];
+  const gates = words.map(asStored);
+  if (!gates.length) return { phrase: [], words: [] }; // a blank phrase names nothing; it is not "every turn"
+  const byWords = wantWords && words.length > 1;
   const turnsOf = new Map<string, Map<number, FactTurn>>();
   const lookup = (k: string, i: number): FactTurn | undefined => {
     let m = turnsOf.get(k);
     if (!m) { m = new Map(facts.sessions[k]?.turns.map((t) => [t.i, t]) ?? []); turnsOf.set(k, m); }
     return m.get(i);
   };
-  const raw: FindHit[] = [];
+  const raw: FindHit[] = []; const near: (FindHit & { span: number })[] = [];
   let lines: ReturnType<typeof createInterface> | null = null;
-  try { await fsp.access(TEXT_LINES); lines = createInterface({ input: createReadStream(TEXT_LINES, { encoding: 'utf8', highWaterMark: 1 << 20 }) }); } catch { return []; }
+  try { await fsp.access(TEXT_LINES); lines = createInterface({ input: createReadStream(TEXT_LINES, { encoding: 'utf8', highWaterMark: 1 << 20 }) }); } catch { return { phrase: [], words: [] }; }
   for await (const line of lines) {
-    // cheap gate before any parsing: the phrase must be somewhere in the line
-    if (!line.toLowerCase().includes(needle)) continue;
+    // cheap gate before any parsing: every word of the phrase must be somewhere
+    // in the line, spelled the way the line stores it
+    const stored = line.toLowerCase();
+    if (!gates.every((g) => stored.includes(g))) continue;
     let t: TextLine;
     try { t = JSON.parse(line) as TextLine; } catch { continue; }
     const session = facts.sessions[t.k]; const turn = lookup(t.k, t.i);
     if (!session || !turn) continue;
+    const kind = session.kind === 'memory' ? 'memory' : 'turn';
     const fields: ['Q' | 'A' | 'M', string | undefined][] = [['Q', t.q], ['A', t.a], ['M', t.m]];
-    for (const [where, body] of fields) {
-      if (!body) continue;
+    let said = false; let closest: (FindHit & { span: number }) | null = null;
+    for (const [where, text] of fields) {
+      if (!text) continue;
       if (scope !== 'all' && where.toLowerCase() !== scope) continue;
-      if (!body.toLowerCase().includes(needle)) continue;
-      raw.push({ session, sourceKey: t.k, turn, where, snippet: snippetAround(body, needle), kind: session.kind === 'memory' ? 'memory' : 'turn' });
-      break; // one hit per turn, the strongest field first
+      const body = oneSpaced(text); const lower = body.toLowerCase();
+      if (lower.includes(needle)) {
+        raw.push({ session, sourceKey: t.k, turn, where, snippet: snippetAround(body, needle), kind });
+        said = true;
+        break; // one hit per turn, the strongest field first
+      }
+      if (!byWords) continue;
+      const span = tightestSpan(lower, words);
+      if (span && (!closest || span.end - span.start < closest.span)) closest = { session, sourceKey: t.k, turn, where, snippet: snippetOfSpan(body, span), kind, span: span.end - span.start };
     }
+    if (!said && closest) near.push(closest);
   }
   // a replayed turn counts once, credited to the session that first recorded it
-  const seen = new Set<string>();
-  const hits: FindHit[] = [];
-  for (const h of raw.sort((a, b) => a.session.mtime - b.session.mtime)) {
-    if (h.turn.item) { if (seen.has(h.turn.item)) continue; seen.add(h.turn.item); }
-    hits.push(h);
-  }
-  return hits.sort((a, b) => (b.turn.at ?? '').localeCompare(a.turn.at ?? ''));
+  const once = <T extends FindHit>(list: T[]): T[] => {
+    const seen = new Set<string>();
+    return list.sort((a, b) => a.session.mtime - b.session.mtime).filter((h) => { if (!h.turn.item) return true; if (seen.has(h.turn.item)) return false; seen.add(h.turn.item); return true; });
+  };
+  const newest = (a: FindHit, b: FindHit): number => (b.turn.at ?? '').localeCompare(a.turn.at ?? '');
+  return {
+    phrase: once(raw).sort(newest),
+    // the words closest together first: two words in one sentence say more than two words a page apart
+    words: once(near).sort((a, b) => a.span - b.span || newest(a, b)),
+  };
 }
 
-function renderFind(facts: FactIndex, phrase: string, hits: FindHit[], limit: number, json: boolean): string {
+async function findHits(facts: FactIndex, phrase: string, scope: 'q' | 'a' | 'm' | 'all'): Promise<FindHit[]> {
+  return (await scanFind(facts, phrase, scope, false)).phrase;
+}
+
+/** find for a reader (the command, the MCP tool): the turns that say the
+ *  phrase, and, only when none does, the turns that say all of its words. */
+async function findWithWords(facts: FactIndex, phrase: string, scope: 'q' | 'a' | 'm' | 'all'): Promise<{ hits: FindHit[]; near: FindHit[] }> {
+  const found = await scanFind(facts, phrase, scope, true);
+  return { hits: found.phrase, near: found.phrase.length ? [] : found.words };
+}
+
+function renderFind(facts: FactIndex, phrase: string, hits: FindHit[], limit: number, json: boolean, near: FindHit[] = []): string {
   const out: string[] = [];
   const shown = hits.slice(0, limit);
   const sessions = new Set(hits.map((h) => h.session.id)).size;
+  const nearShown = near.slice(0, limit);
+  const nearSessions = new Set(near.map((h) => h.session.id)).size;
+  const hitJson = (h: FindHit) => ({ kind: h.kind, session: h.session.id, runner: h.session.runner, title: h.session.title, cwd: h.turn.cwd ?? h.session.cwd, file: h.session.file, turn: turnNumber(facts, h), at: h.turn.at ?? null, where: h.where, snippet: h.snippet, open: openLink(h) });
   if (json) {
     out.push(JSON.stringify({ phrase, turns: hits.length, sessions, evidence: { Q: 'observed (a question, verbatim)', A: 'observed (an answer, verbatim)', M: "observed (an attached material's text, verbatim)" },
-      hits: shown.map((h) => ({ kind: h.kind, session: h.session.id, runner: h.session.runner, title: h.session.title, cwd: h.turn.cwd ?? h.session.cwd, file: h.session.file, turn: turnNumber(facts, h), at: h.turn.at ?? null, where: h.where, snippet: h.snippet, open: openLink(h) })) }, null, 1));
+      hits: shown.map(hitJson),
+      // only when no turn says the phrase: the turns that say every word of it, the words closest together first
+      ...(near.length ? { words: { evidence: 'observed (every word, verbatim, in one question, answer or material; not as this phrase)', turns: near.length, sessions: nearSessions, hits: nearShown.map(hitJson) } } : {}) }, null, 1));
     return out.join('\n');
   }
-  out.push(`find "${phrase}"  ·  ${hits.length} turn${hits.length === 1 ? '' : 's'} in ${sessions} session${sessions === 1 ? '' : 's'}${hits.length > limit ? `  (showing ${limit}, --limit for more)` : ''}\n`);
-  for (const h of shown) {
+  const line = (h: FindHit): void => {
     const s = h.session;
     out.push(`${when(h.turn, s)}  ${s.runner}${h.kind === 'memory' ? ' memory' : ''}  「${s.title.slice(0, 60)}」  #${turnNumber(facts, h)}  ${openLink(h)}`);
     out.push(`    ${h.where}: ${h.snippet}`);
+  };
+  out.push(`find "${phrase}"  ·  ${hits.length} turn${hits.length === 1 ? '' : 's'} in ${sessions} session${sessions === 1 ? '' : 's'}${hits.length > limit ? `  (showing ${limit}, --limit for more)` : ''}\n`);
+  shown.forEach(line);
+  if (shown.length) out.push('\nQ: asked · A: answered · M: in an attached material — all verbatim; the phrase must appear in those words');
+  else if (!near.length) out.push('(nothing asked, answered or attached in those words — try another wording; matching is exact)');
+  else {
+    out.push(`no turn says that phrase; ${near.length} turn${near.length === 1 ? '' : 's'} in ${nearSessions} session${nearSessions === 1 ? '' : 's'} say${near.length === 1 ? 's' : ''} every word of it${near.length > limit ? `  (showing ${limit}, --limit for more)` : ''}:\n`);
+    nearShown.forEach(line);
+    out.push('\nQ: asked · A: answered · M: in an attached material — every word verbatim, the words closest together first; not that phrase');
   }
-  if (!shown.length) out.push('(nothing asked, answered or attached in those words — try another wording; matching is exact)');
-  else out.push('\nQ: asked · A: answered · M: in an attached material — all verbatim; the phrase must appear in those words');
   return out.join('\n');
 }
 
@@ -1530,7 +1616,7 @@ const CLI_VERSION = '0.5.2';
 const MCP_TOOLS = [
   { name: 'why_check', description: 'Cheap first question before editing a file: does this artifact have any history in local agent sessions? One line; history true/false.', inputSchema: { type: 'object', properties: { path: { type: 'string', description: 'file path (absolute or relative to cwd), URL, or arxiv:<id>' } }, required: ['path'] } },
   { name: 'why_file', description: 'The turns across local Claude Code, Codex, DeepSeek Harness, Pi and Weft sessions that touched a file, URL or paper: when, what changed (Δ, observed), what was asked, what the answer said about it (≈, a candidate explanation, not a verified reason). Each hit carries a deep link.', inputSchema: { type: 'object', properties: { path: { type: 'string' }, include_read: { type: 'boolean', description: 'also list turns that only read it (default false)' }, limit: { type: 'number', description: 'max hits (default 10)' } }, required: ['path'] } },
-  { name: 'find', description: 'Where these exact words were asked (Q), answered (A) or attached (M) across local sessions, canvases and the memories Claude Code and Codex keep for themselves. Exact, case-insensitive match; every hit is a verbatim snippet with a pointer.', inputSchema: { type: 'object', properties: { phrase: { type: 'string' }, in: { type: 'string', enum: ['q', 'a', 'm', 'all'] }, limit: { type: 'number' } }, required: ['phrase'] } },
+  { name: 'find', description: 'Where these exact words were asked (Q), answered (A) or attached (M) across local sessions, canvases and the memories Claude Code and Codex keep for themselves. Exact, case-insensitive match; every hit is a verbatim snippet with a pointer. When no turn says a phrase of several words, the turns that say every one of its words are listed instead, marked as such.', inputSchema: { type: 'object', properties: { phrase: { type: 'string' }, in: { type: 'string', enum: ['q', 'a', 'm', 'all'] }, limit: { type: 'number' } }, required: ['phrase'] } },
   { name: 'recall_turn', description: 'One turn in full — the question, the answer, the tool calls with their diffs — by session id (or prefix) and turn number as shown by why_file.', inputSchema: { type: 'object', properties: { session: { type: 'string' }, turn: { type: 'number' } }, required: ['session', 'turn'] } },
 ];
 
@@ -1552,7 +1638,8 @@ async function mcpCall(name: string, a: Record<string, unknown>): Promise<string
   if (name === 'find') {
     const facts = await ensureFresh();
     const scope = (['q', 'a', 'm'] as const).find((x) => x === a.in) ?? 'all';
-    return renderFind(facts, String(a.phrase ?? ''), await findHits(facts, String(a.phrase ?? ''), scope), Number(a.limit ?? 10) || 10, false);
+    const found = await findWithWords(facts, String(a.phrase ?? ''), scope);
+    return renderFind(facts, String(a.phrase ?? ''), found.hits, Number(a.limit ?? 10) || 10, false, found.near);
   }
   if (name === 'recall_turn') return renderRecall(await ensureFresh(), String(a.session ?? ''), Number(a.turn ?? 0));
   throw new Error(`unknown tool: ${name}`);
@@ -1580,6 +1667,7 @@ export {
   when,
   renderWhy,
   findHits,
+  findWithWords,
   renderFind,
   factsForCheck,
   renderCheck,

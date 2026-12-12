@@ -51,7 +51,7 @@ Harness 内的原生查询入口及其发布状态，参见 [DeepSeek Harness �
 | `weft index [--full] [--canvas <dir>]` | 建立或刷新索引；可同时记住画布备份目录 |
 | `weft why <path> [--include-read] [--all] [--limit N] [--json]` | 显示碰过某个文件、网址或论文的轮次 |
 | `weft why --check <path> [--fresh] [--json]` | 低成本检查这个对象是否存在历史 |
-| `weft find "<phrase>" [--in q\|a\|m] [--limit N] [--json]` | 在问题、回答或材料中做不区分大小写的精确检索 |
+| `weft find "<phrase>" [--in q\|a\|m] [--limit N] [--json]` | 在问题、回答或材料中做不区分大小写的精确检索。多个词的短语没有任何一轮原样说过时，另列出同一条问题、回答或材料里出现了全部词的轮次，词离得越近越靠前 |
 | `weft recall <session> <n>` | 完整输出某一轮对话 |
 | `weft status` | 查看索引规模与证据覆盖率 |
 | `weft purge [--cache]` | 删除全部派生数据，或只删除可重建缓存 |
@@ -67,7 +67,7 @@ Harness 内的原生查询入口及其发布状态，参见 [DeepSeek Harness �
 |---|---|---|
 | `why_check` | `path` | 一行说明该对象有无历史 |
 | `why_file` | `path`，可选 `include_read`、`limit` | 命中的轮次与观察到的文件改动 |
-| `find` | `phrase`，可选 `in`、`limit` | 问题（`q`）、回答（`a`）、材料（`m`）或全部范围内的精确命中 |
+| `find` | `phrase`，可选 `in`、`limit` | 问题（`q`）、回答（`a`）、材料（`m`）或全部范围内的精确命中；没有精确命中时，另列出全部词都出现的轮次并注明 |
 | `recall_turn` | `session`、`turn` | 一轮完整的问题、回答与工具轨迹 |
 
 ## 输出标记字典

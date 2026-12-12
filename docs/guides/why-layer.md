@@ -63,7 +63,7 @@ For native Harness queries and their release status, see the [DeepSeek Harness p
 | `weft index [--full] [--canvas <dir>]` | Build or refresh the index; optionally remember a canvas-backup directory |
 | `weft why <path> [--include-read] [--all] [--limit N] [--json]` | Show turns that touched a file, URL, or paper |
 | `weft why --check <path> [--fresh] [--json]` | Cheap check for whether an artifact has history |
-| `weft find "<phrase>" [--in q\|a\|m] [--limit N] [--json]` | Exact, case-insensitive search across questions, answers, or materials |
+| `weft find "<phrase>" [--in q\|a\|m] [--limit N] [--json]` | Exact, case-insensitive search across questions, answers, or materials. When no turn says a phrase of several words, the turns where one question, answer, or material says every word are listed separately, closest together first |
 | `weft recall <session> <n>` | Print one turn in full |
 | `weft status` | Show index size and evidence coverage |
 | `weft purge [--cache]` | Delete all derived data, or only rebuildable caches |
@@ -79,7 +79,7 @@ For native Harness queries and their release status, see the [DeepSeek Harness p
 |---|---|---|
 | `why_check` | `path` | One-line history yes/no check |
 | `why_file` | `path`, optional `include_read`, `limit` | Matching turns and observed file changes |
-| `find` | `phrase`, optional `in`, `limit` | Exact matches in questions (`q`), answers (`a`), materials (`m`), or all three |
+| `find` | `phrase`, optional `in`, `limit` | Exact matches in questions (`q`), answers (`a`), materials (`m`), or all three; with no exact match, the turns that say every word of the phrase, marked as such |
 | `recall_turn` | `session`, `turn` | Full question, answer, and tool trail for one turn |
 
 ## Output dictionary
